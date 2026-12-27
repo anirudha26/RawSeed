@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import io
+import os
+import tempfile
 import threading
 import time
 import uuid
@@ -26,7 +28,9 @@ from backend.edit_pipeline import (
     linear_to_srgb,
 )
 
-RAW_EXTENSIONS = frozenset({".cr3", ".dng", ".arw", ".nef"})
+RAW_EXTENSIONS = frozenset(
+    {".cr3", ".cr2", ".dng", ".arw", ".nef", ".raf", ".orf", ".rw2", ".pef", ".srw", ".raw"}
+)
 JPEG_EXTENSIONS = frozenset({".jpg", ".jpeg"})
 PNG_EXTENSIONS = frozenset({".png"})
 SUPPORTED_EXTENSIONS = RAW_EXTENSIONS | JPEG_EXTENSIONS
@@ -42,6 +46,19 @@ class UnsupportedFormatError(ValueError):
 
 class ImageDecodeError(RuntimeError):
     """Raised when an image cannot be decoded."""
+
+
+class RawSensorParamsRequiredError(RuntimeError):
+    """Raised when a .raw file lacks camera headers and needs sensor dimensions/layout."""
+
+
+_BAYER_TO_CV2: dict[str, int] = {
+    # OpenCV names Bayer codes after the (1,1) bottom-right sub-block (verified against cv2 5.x):
+    "RGGB": cv2.COLOR_BayerBG2RGB,  # (0,0) = R
+    "BGGR": cv2.COLOR_BayerRG2RGB,  # (0,0) = B
+    "GRBG": cv2.COLOR_BayerGB2RGB,  # (0,1) = R
+    "GBRG": cv2.COLOR_BayerGR2RGB,  # (0,1) = B
+}
 
 
 def get_libraw_version() -> str:
@@ -271,25 +288,35 @@ class CachedImage:
 
 
 class ImageCache:
-    """Thread-safe single-active-image cache to bound RAM consumption."""
+    """Thread-safe multi-user LRU image cache (up to 6 images / bounded RAM)."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_items: int = 6) -> None:
         self._lock = threading.Lock()
-        self._current: Optional[CachedImage] = None
+        self._max_items = max(1, int(max_items))
+        self._items: dict[str, CachedImage] = {}
 
     def set(self, image: CachedImage) -> None:
         with self._lock:
-            self._current = image
+            self._items.pop(image.image_id, None)
+            self._items[image.image_id] = image
+            while len(self._items) > self._max_items:
+                oldest_id = next(iter(self._items))
+                self._items.pop(oldest_id, None)
+                masks.clear_for_image(oldest_id)
+                overlays.clear_for_image(oldest_id)
 
     def get(self, image_id: str) -> Optional[CachedImage]:
         with self._lock:
-            if self._current is not None and self._current.image_id == image_id:
-                return self._current
-            return None
+            img = self._items.get(image_id)
+            if img is not None:
+                # Refresh LRU position
+                self._items.pop(image_id, None)
+                self._items[image_id] = img
+            return img
 
     def has_image(self) -> bool:
         with self._lock:
-            return self._current is not None
+            return bool(self._items)
 
 
 class MaskStore:
@@ -325,6 +352,12 @@ class MaskStore:
     def delete(self, mask_id: str) -> bool:
         with self._lock:
             return self._masks.pop(mask_id, None) is not None
+
+    def clear_for_image(self, image_id: str) -> None:
+        with self._lock:
+            dead = [k for k, v in self._masks.items() if v[0] == image_id]
+            for k in dead:
+                self._masks.pop(k, None)
 
     def clear_all(self) -> None:
         with self._lock:
@@ -406,6 +439,12 @@ class OverlayStore:
         with self._lock:
             return self._overlays.pop(overlay_id, None) is not None
 
+    def clear_for_image(self, image_id: str) -> None:
+        with self._lock:
+            dead = [k for k, v in self._overlays.items() if v.image_id == image_id]
+            for k in dead:
+                self._overlays.pop(k, None)
+
     def clear_all(self) -> None:
         with self._lock:
             self._overlays.clear()
@@ -456,11 +495,20 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
     start = time.perf_counter()
     try:
         if ext in RAW_EXTENSIONS:
-            linear16 = _decode_raw_to_linear16(data)
+            try:
+                linear16 = _decode_raw_to_linear16(data)
+            except rawpy.LibRawFileUnsupportedError as exc:
+                if ext == ".raw":
+                    raise RawSensorParamsRequiredError(
+                        f"'{Path(filename).name}' has no camera RAW header. Enter sensor parameters to decode it."
+                    ) from exc
+                raise
             fmt = ext.lstrip(".").upper()
         else:
             linear16 = _decode_raster_to_linear16(data)
             fmt = "JPG"
+    except RawSensorParamsRequiredError:
+        raise
     except Exception as exc:
         raise ImageDecodeError(f"Failed to decode {filename}: {exc}") from exc
 
@@ -490,8 +538,107 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
         decode_ms=elapsed_ms,
         exif_caption=exif_caption,
     )
-    masks.clear_all()
-    overlays.clear_all()
+    cache.set(cached)
+    return cached
+
+
+def decode_raw_sensor_and_cache(
+    filename: str,
+    data: bytes,
+    *,
+    width: int,
+    height: int,
+    bit_depth: int = 16,
+    endianness: str = "little",
+    bayer_pattern: str = "RGGB",
+) -> CachedImage:
+    """Decode a headerless raw sensor binary dump via numpy.fromfile + cv2 demosaic."""
+    if not data:
+        raise ImageDecodeError("Uploaded file is empty.")
+    if width <= 0 or height <= 0:
+        raise ImageDecodeError("Width and Height must be positive integers.")
+    if width * height > 120_000_000:
+        raise ImageDecodeError("Image dimensions exceed 120 MP safety limit.")
+    if bit_depth not in (8, 10, 12, 16):
+        raise ImageDecodeError("Bit depth must be 8, 10, 12, or 16.")
+
+    pattern = (bayer_pattern or "RGGB").upper()
+    if pattern not in _BAYER_TO_CV2 and pattern != "MONO":
+        raise ImageDecodeError("Bayer pattern must be RGGB, BGGR, GRBG, GBRG, or MONO.")
+
+    endian = (endianness or "little").lower()
+    if endian not in ("little", "big"):
+        raise ImageDecodeError("Endianness must be 'little' or 'big'.")
+
+    bytes_per_px = 1 if bit_depth == 8 else 2
+    expected_bytes = width * height * bytes_per_px
+    if len(data) < expected_bytes:
+        raise ImageDecodeError(
+            f"File is too small for {width}×{height} {bit_depth}-bit ({len(data):,} bytes vs {expected_bytes:,} expected)."
+        )
+
+    start = time.perf_counter()
+    if bit_depth == 8:
+        dtype = np.dtype(np.uint8)
+    else:
+        dtype = np.dtype("<u2" if endian == "little" else ">u2")
+
+    # Write buffer briefly so decoding uses numpy.fromfile as specified.
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".raw") as tmp:
+            tmp.write(data[:expected_bytes])
+            tmp_path = tmp.name
+        samples = np.fromfile(tmp_path, dtype=dtype, count=width * height)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    if samples.size != width * height:
+        raise ImageDecodeError(
+            f"Could not read {width * height:,} pixels from buffer (got {samples.size:,})."
+        )
+
+    plane = samples.reshape((height, width))
+    max_val = float((1 << bit_depth) - 1)
+    if bit_depth == 16:
+        bayer16 = np.ascontiguousarray(plane, dtype=np.uint16)
+    else:
+        scaled = np.clip(plane.astype(np.float32), 0.0, max_val) * (65535.0 / max_val)
+        bayer16 = np.ascontiguousarray(np.rint(scaled), dtype=np.uint16)
+
+    if pattern == "MONO":
+        linear16 = np.ascontiguousarray(np.repeat(bayer16[:, :, None], 3, axis=2), dtype=np.uint16)
+    else:
+        linear16 = np.ascontiguousarray(
+            cv2.cvtColor(bayer16, _BAYER_TO_CV2[pattern]), dtype=np.uint16
+        )
+
+    preview_base = _build_preview_base_f32(linear16, MAX_PREVIEW_EDGE)
+    preview_bytes = _encode_original_preview(preview_base)
+    elapsed_ms = int(round((time.perf_counter() - start) * 1000))
+    memory_mb = (linear16.nbytes + preview_base.nbytes) / (1024.0 * 1024.0)
+
+    cached = CachedImage(
+        image_id=uuid.uuid4().hex,
+        filename=Path(filename).name,
+        format=f"RAW-{bit_depth}b-{pattern}",
+        full_image=linear16,
+        preview_base=preview_base,
+        preview_jpeg=preview_bytes,
+        width=width,
+        height=height,
+        preview_width=preview_base.shape[1],
+        preview_height=preview_base.shape[0],
+        bit_depth=16,
+        color_space="linear-sRGB",
+        memory_mb=memory_mb,
+        decode_ms=elapsed_ms,
+        exif_caption=f"Sensor RAW · {width}×{height} · {bit_depth}-bit · {pattern}",
+    )
     cache.set(cached)
     return cached
 

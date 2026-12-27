@@ -21,6 +21,22 @@
     { label: "Double Exposure", group: "style", cat: "blend", kw: "overlay blend screen add multiply" },
     { label: "Vignette", group: "style", cat: "detail", tool: "vignette", kw: "edges darken border" },
     { label: "Frames", group: "style", cat: "frames", kw: "border white black gallery exif caption" },
+    // Layer 9: Optical & Creative STYLE Tools
+    { label: "Bokeh (Portrait)", group: "style", cat: "bokeh", kw: "portrait depth of field blur f1.4 lens aperture orbs background" },
+    { label: "Bloom", group: "style", cat: "bloom", kw: "glow highlight soft screen mist optical" },
+    { label: "Halation", group: "style", cat: "halation", kw: "red orange analog film edge glow" },
+    { label: "Chromatic Aberration", group: "style", cat: "chromatic_aberration", kw: "lens fringe red cyan blue yellow shift" },
+    { label: "Glamour Glow", group: "style", cat: "glamour_glow", kw: "dreamy diffuse warm soft skin" },
+    { label: "Motion Blur", group: "style", cat: "motion_blur", kw: "speed angle direction blur streak" },
+    { label: "Black & White", group: "style", cat: "bw_darkroom", kw: "monochrome filter red orange yellow green grain" },
+    { label: "Drama", group: "style", cat: "drama", kw: "gritty local tone contrast punch" },
+    { label: "HDR-scape", group: "style", cat: "hdr_scape", kw: "hdr tone mapping dynamic range crisp" },
+    { label: "Vintage", group: "style", cat: "vintage", kw: "retro faded analog film warm teal olive" },
+    { label: "Retrolux", group: "style", cat: "retrolux", kw: "light leak gradient flare retro" },
+    { label: "Noir", group: "style", cat: "noir", kw: "moody cinema black white wash silver" },
+    { label: "Grunge", group: "style", cat: "grunge", kw: "scratch dust texture distress film" },
+    { label: "Text Overlay", group: "style", cat: "text_overlay", kw: "typography caption title font watermark" },
+    { label: "Signature", group: "style", cat: "signature", kw: "watermark png logo stamp copyright corner ink gold white black" },
   ];
 
   const HSL_COLORS = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
@@ -77,11 +93,16 @@
     if (isSelectiveActive()) out.selective = state.selective;
     if (isPerspectiveActive()) out.perspective = state.perspective;
     if (isFramesActive()) out.frames = { style: state.frames.style, width: state.frames.width, caption: state.frames.caption };
+    if (window.RawSeedStyle?.buildExtraLayers) {
+      Object.assign(out, window.RawSeedStyle.buildExtraLayers());
+    }
     return out;
   }
 
   function countActiveSteps() {
-    return [isCurvesActive(), isHslActive(), isGradeActive(), isSelectiveActive(), isPerspectiveActive(), isFramesActive()].filter(Boolean).length;
+    const base = [isCurvesActive(), isHslActive(), isGradeActive(), isSelectiveActive(), isPerspectiveActive(), isFramesActive()].filter(Boolean).length;
+    const extra = window.RawSeedStyle?.countActiveSteps ? window.RawSeedStyle.countActiveSteps() : 0;
+    return base + extra;
   }
 
   // ---- Searchable Drawer ----
@@ -99,27 +120,103 @@
     if (item.cat === "selective") return isSelectiveActive();
     if (item.cat === "perspective") return isPerspectiveActive();
     if (item.cat === "frames") return isFramesActive();
+    if (window.RawSeedStyle?.isToolActive && window.RawSeedStyle.isToolActive(item.cat)) return true;
     if (item.tool) return B.isToolModified(item.tool);
     return false;
+  }
+
+  // Minimalist crisp vector SVG icon paths (24x24 viewBox) for every tool.
+  const TOOL_ICON_PATHS = {
+    light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>',
+    color: '<path d="M12 3a9 9 0 1 0 0 18 2.5 2.5 0 0 0 0-5h-1a2 2 0 0 1 0-4h4a5 5 0 0 0-3-9Z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
+    curves: '<path d="M3 20C8 20 8 10 12 10s4-6 9-6"/><line x1="3" y1="20" x2="21" y2="20"/><line x1="3" y1="4" x2="3" y2="20"/>',
+    hsl: '<line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="11" cy="17" r="2"/>',
+    grade: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><path d="M12 4v6m0 4v6M4 12h6m4 0h6"/>',
+    detail: '<polygon points="12,3 21,20 3,20"/><line x1="12" y1="3" x2="12" y2="20"/>',
+    tonal_mid: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16Z" fill="currentColor" fill-opacity="0.35"/>',
+    dehaze: '<path d="M3 10h13a3 3 0 1 0-3-3M3 14h15a2.5 2.5 0 1 1-2.5 2.5M5 18h8"/>',
+    denoise_luma: '<circle cx="7" cy="7" r="1.1"/><circle cx="12" cy="7" r="1.1"/><circle cx="17" cy="7" r="1.1"/><circle cx="9.5" cy="12" r="1.1"/><circle cx="14.5" cy="12" r="1.1"/><circle cx="7" cy="17" r="1.1"/><circle cx="12" cy="17" r="1.1"/><circle cx="17" cy="17" r="1.1"/>',
+    clarity: '<path d="M12 3l2.2 6.2L20 11l-5.8 1.8L12 19l-2.2-6.2L4 11l5.8-1.8Z"/>',
+    crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/>',
+    perspective: '<polygon points="5,5 19,3 21,21 3,19"/><line x1="12" y1="4" x2="12" y2="20"/>',
+    selective: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
+    heal: '<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><circle cx="10" cy="10" r="0.9"/><circle cx="14" cy="14" r="0.9"/>',
+    brush: '<path d="m14.5 3.5 6 6L9 21H3v-6L14.5 3.5ZM12 6l6 6"/>',
+    film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+    blend: '<circle cx="9.5" cy="12" r="5.5"/><circle cx="14.5" cy="12" r="5.5"/>',
+    vignette: '<rect x="3" y="5" width="18" height="14" rx="3"/><ellipse cx="12" cy="12" rx="6" ry="4"/>',
+    frames: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><rect x="6.5" y="7.5" width="11" height="7.5"/>',
+    bokeh: '<circle cx="12" cy="12" r="4"/><circle cx="6.5" cy="7.5" r="2.2"/><circle cx="17.5" cy="8.5" r="1.8"/><circle cx="16.5" cy="16.5" r="2.5"/><circle cx="7" cy="16" r="1.6"/>',
+    bloom: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="7" stroke-dasharray="2 2.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+    halation: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v2m8 8h2M12 20v2M2 12h2"/>',
+    chromatic_aberration: '<circle cx="10" cy="12" r="5"/><circle cx="14" cy="12" r="5" stroke-dasharray="2.5 2"/>',
+    glamour_glow: '<path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/><circle cx="18" cy="17" r="1.5"/><circle cx="6" cy="17.5" r="1.1"/>',
+    motion_blur: '<path d="M3 7h11M5 12h14M3 17h11M16 9l3 3-3 3"/>',
+    bw_darkroom: '<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor" fill-opacity="0.75"/>',
+    drama: '<path d="M13 2 5 13h6l-1 9 9-12h-6l1-8Z"/>',
+    hdr_scape: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="m6 15 3.5-4 3 3 2.5-2.5L18 15"/>',
+    vintage: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/><path d="M4 6h2m12 0h2"/>',
+    retrolux: '<path d="M4 20 14 4m-4 16 8-12M3 15l9-9"/>',
+    noir: '<path d="M18 14.5A7 7 0 0 1 9.5 6a7 7 0 1 0 8.5 8.5Z"/>',
+    grunge: '<path d="M6 3v18M11 6l-1 12M17 3l1 15M4 10h2m10-3h2m-5 9h2"/>',
+    text_overlay: '<path d="M5 6h14M12 6v13M9 19h6"/>',
+    signature: '<path d="M3 17c2-4 4-4 5 0s3-9 5-10-1 8 1 9 3-2 4-2 2 2 3 2"/>',
+  };
+
+  function getToolSvg(item) {
+    const key = (item.tool && TOOL_ICON_PATHS[item.tool]) ? item.tool : item.cat;
+    const inner = TOOL_ICON_PATHS[key] || TOOL_ICON_PATHS[item.cat] || '<circle cx="12" cy="12" r="5"/>';
+    return `<svg class="tool-svg" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
   }
 
   function renderDrawerGrid() {
     const q = (searchInput.value || "").trim().toLowerCase();
     drawerGrid.innerHTML = "";
-    DRAWER_TOOLS.forEach((item) => {
-      if (drawerGroup !== "all" && item.group !== drawerGroup) return;
-      if (q && !`${item.label} ${item.kw} ${item.group}`.toLowerCase().includes(q)) return;
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `drawer-tile${isTileActive(item) ? " active-edit" : ""}`;
-      btn.innerHTML = `<span>${item.label}</span><span class="drawer-tile-group">${item.group}</span>`;
-      btn.addEventListener("click", () => {
-        drawerBackdrop.hidden = true;
-        B.selectCategory(item.cat, item.tool);
-      });
-      drawerGrid.appendChild(btn);
+    const filtered = DRAWER_TOOLS.filter((item) => {
+      if (drawerGroup !== "all" && item.group !== drawerGroup) return false;
+      if (q && !`${item.label} ${item.kw} ${item.group}`.toLowerCase().includes(q)) return false;
+      return true;
     });
+
+    const appendTiles = (items, targetGrid) => {
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `drawer-tile${isTileActive(item) ? " active-edit" : ""}`;
+        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>`;
+        btn.addEventListener("click", () => {
+          drawerBackdrop.hidden = true;
+          B.selectCategory(item.cat, item.tool);
+        });
+        targetGrid.appendChild(btn);
+      });
+    };
+
+    if (drawerGroup === "all" && !q) {
+      // Organize cleanly into REFINE / FIX / STYLE sections inside the toolbox.
+      [
+        { key: "refine", label: "Refine" },
+        { key: "fix", label: "Fix" },
+        { key: "style", label: "Style" },
+      ].forEach((sec) => {
+        const groupItems = filtered.filter((it) => it.group === sec.key);
+        if (!groupItems.length) return;
+        const heading = document.createElement("div");
+        heading.className = "drawer-section-title";
+        heading.innerHTML = `<span>${sec.label}</span><span class="drawer-section-count">${groupItems.length}</span>`;
+        drawerGrid.appendChild(heading);
+
+        const subGrid = document.createElement("div");
+        subGrid.className = "tools-drawer-subgrid";
+        appendTiles(groupItems, subGrid);
+        drawerGrid.appendChild(subGrid);
+      });
+    } else {
+      const subGrid = document.createElement("div");
+      subGrid.className = "tools-drawer-subgrid";
+      appendTiles(filtered, subGrid);
+      drawerGrid.appendChild(subGrid);
+    }
   }
 
   drawerBtn.addEventListener("click", () => {
@@ -139,6 +236,121 @@
       renderDrawerGrid();
     });
   });
+
+  // ---- Header Live Quick-Search Bar (all tools + individual scalar sliders) ----
+  const qsWrap = document.getElementById("quick-search-wrap");
+  const qsInput = document.getElementById("quick-search-input");
+  const qsClear = document.getElementById("quick-search-clear");
+  const qsResults = document.getElementById("quick-search-results");
+
+  function getQuickSearchCatalog() {
+    const list = DRAWER_TOOLS.map((item) => ({ ...item }));
+    const seen = new Set(list.filter((x) => x.tool).map((x) => x.tool));
+    const toolsMap = B?.getTools ? B.getTools() : {};
+    Object.values(toolsMap).forEach((t) => {
+      if (!t.isScalar || seen.has(t.key)) return;
+      seen.add(t.key);
+      list.push({
+        label: t.label,
+        group: t.group || "refine",
+        cat: t.cat,
+        tool: t.key,
+        kw: `${t.key} ${t.cat}`,
+      });
+    });
+    return list;
+  }
+
+  function closeQuickSearch() {
+    if (qsResults) qsResults.hidden = true;
+  }
+
+  function pickQuickItem(item) {
+    if (!item || !B) return;
+    if (!B.getImageMeta()) {
+      // Prompt upload if no photo is loaded yet
+      closeQuickSearch();
+      qsInput.blur();
+      document.getElementById("upload-btn")?.click();
+      return;
+    }
+    B.selectCategory(item.cat, item.tool);
+    qsInput.value = "";
+    qsClear.hidden = true;
+    closeQuickSearch();
+    qsInput.blur();
+  }
+
+  function renderQuickSearch() {
+    if (!qsInput || !qsResults) return;
+    const raw = qsInput.value || "";
+    const q = raw.trim().toLowerCase();
+    qsClear.hidden = raw.length === 0;
+    const catalog = getQuickSearchCatalog();
+    const matches = q
+      ? catalog.filter((it) => `${it.label} ${it.kw} ${it.group}`.toLowerCase().includes(q))
+      : catalog.slice(0, 8);
+
+    qsResults.innerHTML = "";
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "qs-empty";
+      empty.textContent = `No tools match "${raw.trim()}"`;
+      qsResults.appendChild(empty);
+      qsResults.hidden = false;
+      return;
+    }
+
+    matches.slice(0, 10).forEach((item, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "option";
+      btn.className = `qs-item${idx === 0 ? " first" : ""}${isTileActive(item) ? " active-edit" : ""}`;
+      btn.innerHTML = `<span class="qs-left">${getToolSvg(item)}<span class="qs-label">${item.label}</span></span><span class="qs-group">${item.group}</span>`;
+      btn.addEventListener("mousedown", (e) => {
+        // mousedown fires before input blur so selection always registers cleanly.
+        e.preventDefault();
+        pickQuickItem(item);
+      });
+      qsResults.appendChild(btn);
+    });
+    qsResults.hidden = false;
+  }
+
+  if (qsInput && qsResults && qsClear) {
+    qsInput.addEventListener("focus", renderQuickSearch);
+    qsInput.addEventListener("input", renderQuickSearch);
+    qsInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        closeQuickSearch();
+        qsInput.blur();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const q = (qsInput.value || "").trim().toLowerCase();
+        const catalog = getQuickSearchCatalog();
+        const matches = q
+          ? catalog.filter((it) => `${it.label} ${it.kw} ${it.group}`.toLowerCase().includes(q))
+          : catalog;
+        if (matches.length) pickQuickItem(matches[0]);
+      }
+    });
+    qsClear.addEventListener("click", () => {
+      qsInput.value = "";
+      qsClear.hidden = true;
+      qsInput.focus();
+      renderQuickSearch();
+    });
+    document.addEventListener("click", (e) => {
+      if (qsWrap && !qsWrap.contains(e.target)) closeQuickSearch();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea") return;
+      e.preventDefault();
+      qsInput.focus();
+    });
+  }
 
   // ---- Curves Interactive SVG Editor ----
   const curvesSvg = document.getElementById("curves-svg");
@@ -612,6 +824,9 @@
       onModify: () => B.selectCategory("frames"),
       onDelete: () => { state.frames = { enabled: true, style: "none", width: 6, caption: false }; },
     });
+    if (window.RawSeedStyle?.renderEditCards) {
+      window.RawSeedStyle.renderEditCards(container, appendProCard);
+    }
   }
 
   function resetAll() {
@@ -623,6 +838,108 @@
     state.frames = { enabled: true, style: "none", width: 6, caption: false };
     activePinId = null;
     renderPinsUI();
+    if (window.RawSeedStyle?.resetAll) window.RawSeedStyle.resetAll();
+  }
+
+  // ---- Populate Full Outside Tiled Tool Tables (REFINE / FIX / STYLE) ----
+  const dockEl = document.getElementById("category-dock");
+  const outsideGroupBtns = Array.from(document.querySelectorAll(".outside-tab"));
+  const outsideToggleBtn = document.getElementById("outside-toggle-btn");
+  const outsideToggleLabel = document.getElementById("outside-toggle-label");
+  const outsideToggleArrow = document.getElementById("outside-toggle-arrow");
+  let outsideGroup = "all";
+  let outsideCollapsed = false;
+
+  function renderOutsideDock() {
+    if (!dockEl) return;
+    dockEl.innerHTML = "";
+    const sections = [
+      { key: "refine", label: "Refine" },
+      { key: "fix", label: "Fix" },
+      { key: "style", label: "Style" },
+    ].filter((sec) => outsideGroup === "all" || sec.key === outsideGroup);
+
+    dockEl.classList.toggle("single-group", outsideGroup !== "all");
+
+    sections.forEach((sec) => {
+      const items = DRAWER_TOOLS.filter((it) => it.group === sec.key);
+      if (!items.length) return;
+
+      const secEl = document.createElement("div");
+      secEl.className = "dock-table-section";
+
+      const head = document.createElement("div");
+      head.className = "drawer-section-title";
+      head.innerHTML = `<span>${sec.label}</span><span class="drawer-section-count">${items.length}</span>`;
+      secEl.appendChild(head);
+
+      const grid = document.createElement("div");
+      grid.className = "dock-table-grid";
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `drawer-tile dock-item${isTileActive(item) ? " active-edit" : ""}`;
+        btn.dataset.cat = item.cat;
+        if (item.tool) btn.dataset.tool = item.tool;
+        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>`;
+        btn.addEventListener("click", () => B.selectCategory(item.cat, item.tool));
+        grid.appendChild(btn);
+      });
+      secEl.appendChild(grid);
+      dockEl.appendChild(secEl);
+    });
+
+    updateDockDots();
+    syncDockActive(B.getActiveCategory());
+  }
+
+  outsideGroupBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      outsideGroup = btn.dataset.ogroup || "all";
+      outsideGroupBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      if (outsideCollapsed && outsideToggleBtn) {
+        outsideCollapsed = false;
+        dockEl.hidden = false;
+        outsideToggleBtn.setAttribute("aria-expanded", "true");
+        if (outsideToggleLabel) outsideToggleLabel.textContent = "Hide";
+        if (outsideToggleArrow) outsideToggleArrow.innerHTML = "&#9662;";
+      }
+      renderOutsideDock();
+    });
+  });
+
+  if (outsideToggleBtn && dockEl) {
+    outsideToggleBtn.addEventListener("click", () => {
+      outsideCollapsed = !outsideCollapsed;
+      dockEl.hidden = outsideCollapsed;
+      outsideToggleBtn.setAttribute("aria-expanded", String(!outsideCollapsed));
+      if (outsideToggleLabel) outsideToggleLabel.textContent = outsideCollapsed ? "Tools" : "Hide";
+      if (outsideToggleArrow) outsideToggleArrow.innerHTML = outsideCollapsed ? "&#9652;" : "&#9662;";
+    });
+  }
+
+  function updateDockDots() {
+    if (!dockEl) return;
+    dockEl.querySelectorAll(".dock-item").forEach((btn) => {
+      const item = DRAWER_TOOLS.find(
+        (d) => d.cat === btn.dataset.cat && (d.tool || "") === (btn.dataset.tool || "")
+      );
+      if (item) btn.classList.toggle("active-edit", isTileActive(item));
+    });
+  }
+
+  function syncDockActive(cat, tool) {
+    if (!dockEl) return;
+    let activeBtn = null;
+    dockEl.querySelectorAll(".dock-item").forEach((btn) => {
+      const match =
+        btn.dataset.cat === cat && (!tool || !btn.dataset.tool || btn.dataset.tool === tool);
+      btn.classList.toggle("selected", match);
+      if (match && !activeBtn) activeBtn = btn;
+    });
+    if (activeBtn && !outsideCollapsed && typeof activeBtn.scrollIntoView === "function") {
+      activeBtn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+    }
   }
 
   function init() {
@@ -630,11 +947,14 @@
     if (!B) return;
     state = B.proState;
     B.setExtraBuilder(buildExtraLayers);
+    renderOutsideDock();
     window.RawSeedPro = {
       countActiveSteps,
       renderEditCards,
       resetAll,
       onStageTap,
+      updateDockDots,
+      syncDock: syncDockActive,
       onSelectCategory: (cat) => {
         if (cat === "curves") renderCurveUI();
         if (cat === "hsl") syncHslUI();
@@ -642,6 +962,7 @@
         if (cat === "selective") renderPinsUI();
         if (cat === "perspective") syncPerspUI();
         if (cat === "frames") syncFramesUI();
+        if (window.RawSeedStyle?.onSelectCategory) window.RawSeedStyle.onSelectCategory(cat);
       },
     };
   }

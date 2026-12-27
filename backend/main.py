@@ -7,6 +7,7 @@ from typing import Literal
 from urllib.parse import quote
 
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -21,11 +22,13 @@ from backend.ai_assistant import (
 )
 from backend.image_engine import (
     ImageDecodeError,
+    RawSensorParamsRequiredError,
     UnsupportedFormatError,
     cache,
     decode_and_cache,
     decode_and_cache_overlay,
     decode_mask_png,
+    decode_raw_sensor_and_cache,
     export_full_resolution,
     get_libraw_version,
     masks,
@@ -35,7 +38,15 @@ from backend.image_engine import (
     validate_extension,
     validate_overlay_extension,
 )
+from backend.meter_advisor import analyze_image_meters
 from backend.tools import TOOL_REGISTRY, serialize_registry
+from backend.tools.signature import (
+    SignatureError,
+    delete_signature,
+    get_signature_bytes,
+    list_signatures,
+    save_signature_png,
+)
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
@@ -139,7 +150,19 @@ class SuggestOptionsRequest(BaseModel):
     current_values: dict[str, float] = Field(default_factory=dict)
 
 
-app = FastAPI(title="RawSeed", version="0.8.0")
+app = FastAPI(title="RawSeed", version="1.0.0")
+
+
+@app.get("/")
+def serve_landing() -> FileResponse:
+    """Public cover page introducing RawSeed to rookie photographers."""
+    return FileResponse(FRONTEND_DIR / "landing.html", media_type="text/html")
+
+
+@app.get("/editor")
+def serve_editor() -> FileResponse:
+    """Serve the full 70/30 Pro Darkroom editor directly (no login required)."""
+    return FileResponse(FRONTEND_DIR / "index.html", media_type="text/html")
 
 
 @app.get("/api/health")
@@ -182,6 +205,52 @@ async def upload_image(file: UploadFile = File(...)) -> dict:
         cached = await run_in_threadpool(decode_and_cache, filename, data)
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except RawSensorParamsRequiredError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "requires_raw_params": True,
+                "filename": Path(filename).name,
+                "file_size": len(data),
+                "detail": str(exc),
+            },
+        )
+    except ImageDecodeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return cached.to_metadata()
+
+
+@app.post("/api/upload-raw-sensor")
+async def upload_raw_sensor(
+    file: UploadFile = File(...),
+    width: int = Form(...),
+    height: int = Form(...),
+    bit_depth: int = Form(16),
+    endianness: str = Form("little"),
+    bayer_pattern: str = Form("RGGB"),
+) -> dict:
+    """Decode a headerless raw sensor dump using user-supplied geometry & Bayer layout."""
+    filename = file.filename or "sensor.raw"
+    try:
+        data = await file.read()
+    finally:
+        await file.close()
+
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    try:
+        cached = await run_in_threadpool(
+            decode_raw_sensor_and_cache,
+            filename,
+            data,
+            width=width,
+            height=height,
+            bit_depth=bit_depth,
+            endianness=endianness,
+            bayer_pattern=bayer_pattern,
+        )
     except ImageDecodeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -208,6 +277,22 @@ def get_info(image_id: str) -> dict:
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
     return cached.to_metadata()
+
+
+@app.get("/api/analyze/{image_id}")
+async def analyze_meters(image_id: str) -> dict:
+    """Pure-math per-slider meter suggestions & Canon R50 learner guidance."""
+    cached = cache.get(image_id)
+    if cached is None:
+        raise HTTPException(status_code=404, detail="Image not found or replaced.")
+    is_raw = cached.format.upper() not in ("JPG", "JPEG", "PNG", "WEBP")
+    return await run_in_threadpool(
+        analyze_image_meters,
+        cached.preview_base,
+        filename=cached.filename,
+        exif_caption=cached.exif_caption,
+        is_raw=is_raw,
+    )
 
 
 @app.post("/api/masks")
@@ -316,6 +401,43 @@ def delete_overlay(overlay_id: str) -> dict:
     if not overlays.delete(overlay_id):
         raise HTTPException(status_code=404, detail="Overlay not found.")
     return {"deleted": True, "overlay_id": overlay_id}
+
+
+@app.get("/api/signatures")
+def get_signatures() -> dict:
+    """List saved local PNG signatures from signatures/."""
+    return {"signatures": list_signatures()}
+
+
+@app.post("/api/signatures")
+async def upload_signature(file: UploadFile = File(...)) -> dict:
+    """Upload and save a transparent PNG signature locally (auto-trimmed RGBA)."""
+    raw = await file.read()
+    try:
+        return await run_in_threadpool(save_signature_png, raw, file.filename or "signature.png")
+    except SignatureError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/signatures/{sig_id}/image")
+def get_signature_image(sig_id: str) -> Response:
+    """Serve a saved signature PNG for thumbnail library & drag preview."""
+    data = get_signature_bytes(sig_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="Signature not found.")
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/signatures/{sig_id}")
+def remove_signature(sig_id: str) -> dict:
+    """Delete a saved PNG signature from the local signatures/ library."""
+    if not delete_signature(sig_id):
+        raise HTTPException(status_code=404, detail="Signature not found.")
+    return {"deleted": True, "id": sig_id}
 
 
 @app.post("/api/render")

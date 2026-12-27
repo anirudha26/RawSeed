@@ -17,18 +17,33 @@ from backend.tools import (
     TOOL_REGISTRY,
 )
 from backend.tools.base import linear_to_srgb
+from backend.tools.bloom import apply_bloom
+from backend.tools.bokeh import apply_bokeh
+from backend.tools.bw_darkroom import apply_bw_darkroom
+from backend.tools.chromatic_aberration import apply_chromatic_aberration
 from backend.tools.color_grade import apply_color_grade
 from backend.tools.curves import apply_curves
 from backend.tools.denoise_luma import apply_denoise_combined
 from backend.tools.double_exposure import blend_overlay_image
+from backend.tools.drama import apply_drama
 from backend.tools.frames import apply_frame
+from backend.tools.glamour_glow import apply_glamour_glow
 from backend.tools.grain import apply_film_grain
+from backend.tools.grunge import apply_grunge
+from backend.tools.halation import apply_halation
+from backend.tools.hdr_scape import apply_hdr_scape
 from backend.tools.heal import inpaint_strokes
 from backend.tools.hsl import apply_hsl
+from backend.tools.motion_blur import apply_motion_blur
+from backend.tools.noir import apply_noir
 from backend.tools.perspective import apply_perspective
+from backend.tools.retrolux import apply_retrolux
 from backend.tools.selective import apply_selective_pins
+from backend.tools.signature import apply_signature
 from backend.tools.straighten import inscribed_crop_size
+from backend.tools.text_overlay import apply_text_overlays
 from backend.tools.tonal_mid import apply_tonal_contrast_combined
+from backend.tools.vintage import apply_vintage
 
 _PREVIEW_JPEG_QUALITY = 88
 _EXPORT_JPEG_QUALITY = 95
@@ -38,7 +53,11 @@ MASKABLE_EDIT_TYPES = MASKABLE_KEYS
 _DENOISE_KEYS = frozenset({"denoise_luma", "denoise_color"})
 _TONAL_KEYS = frozenset({"tonal_low", "tonal_mid", "tonal_high"})
 _COMPLEX_KEYS = frozenset(
-    {"curves", "hsl", "color_grade", "selective", "perspective", "frames", "heal", "double_exposure"}
+    {
+        "curves", "hsl", "color_grade", "selective", "perspective", "frames", "heal", "double_exposure",
+        "bloom", "bokeh", "halation", "chromatic_aberration", "glamour_glow", "motion_blur",
+        "bw_darkroom", "drama", "hdr_scape", "vintage", "retrolux", "noir", "grunge", "text_overlay", "signature",
+    }
 )
 
 
@@ -307,8 +326,43 @@ def apply_full_pipeline(
             offset_x=float(cfg.get("offset_x", 0.0)),
             offset_y=float(cfg.get("offset_y", 0.0)),
         )
-    # Stage 10: Film Preset, Vignette, Organic Film Grain
-    out = apply_edit_stack(out, _split(67.0, 95.0))
+    # Stage 10a: Existing Film Preset & Vignette + Layer 9 Look & Tone plugins
+    out = apply_edit_stack(out, _split(67.0, 71.0))
+    if extra.get("drama"):
+        out = apply_drama(out, extra["drama"])
+    if extra.get("hdr_scape"):
+        out = apply_hdr_scape(out, extra["hdr_scape"])
+    if extra.get("bw_darkroom"):
+        out = apply_bw_darkroom(out, extra["bw_darkroom"])
+    if extra.get("vintage"):
+        out = apply_vintage(out, extra["vintage"])
+    if extra.get("retrolux"):
+        out = apply_retrolux(out, extra["retrolux"])
+    if extra.get("noir"):
+        out = apply_noir(out, extra["noir"])
+    # Stage 10b: Optical & Lens Effects
+    if extra.get("bokeh"):
+        out = apply_bokeh(out, extra["bokeh"])
+    if extra.get("motion_blur"):
+        out = apply_motion_blur(out, extra["motion_blur"])
+    if extra.get("chromatic_aberration"):
+        out = apply_chromatic_aberration(out, extra["chromatic_aberration"])
+    if extra.get("bloom"):
+        out = apply_bloom(out, extra["bloom"])
+    if extra.get("halation"):
+        out = apply_halation(out, extra["halation"])
+    if extra.get("glamour_glow"):
+        out = apply_glamour_glow(out, extra["glamour_glow"])
+    # Stage 10c: Organic Film Grain & Procedural Grunge Texture
+    out = apply_edit_stack(out, _split(71.0, 95.0))
+    if extra.get("grunge"):
+        out = apply_grunge(out, extra["grunge"])
+    # Stage 10d: Crisp Vector Text Overlays
+    if extra.get("text_overlay"):
+        out = apply_text_overlays(out, extra["text_overlay"])
+    # Stage 10e: Signature (PNG Watermark RGBA alpha composite)
+    if extra.get("signature"):
+        out = apply_signature(out, extra["signature"])
     # Stage 11: Gallery Frames + optional EXIF caption (always last)
     if frame_cfg:
         out = apply_frame(out, frame_cfg, exif_caption=exif_caption)

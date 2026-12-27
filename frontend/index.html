@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#080809" />
+  <meta name="theme-color" content="#0e0f11" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -18,12 +18,30 @@
   <div class="app-shell">
     <!-- Header -->
     <header class="topbar">
-      <div class="brand">
+      <a class="brand" href="/" title="Back to RawSeed home" style="text-decoration:none;color:inherit;">
         <svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.75" />
           <circle cx="12" cy="12" r="3.5" fill="currentColor" />
         </svg>
         <span class="brand-name">RawSeed</span>
+      </a>
+
+      <div id="quick-search-wrap" class="quick-search-wrap">
+        <svg class="quick-search-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+          <path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <input
+          id="quick-search-input"
+          class="quick-search-input"
+          type="search"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search tools… (/)"
+          aria-label="Search editing tools"
+        />
+        <button id="quick-search-clear" class="quick-search-clear" type="button" hidden aria-label="Clear search">&times;</button>
+        <div id="quick-search-results" class="quick-search-results" role="listbox" hidden></div>
       </div>
 
       <div class="topbar-actions">
@@ -53,7 +71,7 @@
       <input
         id="file-input"
         type="file"
-        accept=".cr3,.dng,.arw,.nef,.jpg,.jpeg,image/jpeg,image/x-adobe-dng"
+        accept=".cr3,.cr2,.dng,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.jpg,.jpeg,image/jpeg,image/x-adobe-dng"
         hidden
       />
     </header>
@@ -76,9 +94,16 @@
         <span class="empty-sub">Tap to browse or drop a file here</span>
         <span class="format-list">
           <span>CR3</span>
+          <span>CR2</span>
           <span>DNG</span>
           <span>ARW</span>
           <span>NEF</span>
+          <span>RAF</span>
+          <span>ORF</span>
+          <span>RW2</span>
+          <span>PEF</span>
+          <span>SRW</span>
+          <span>RAW</span>
           <span>JPG</span>
         </span>
       </button>
@@ -89,6 +114,12 @@
         <img id="de-preview-img" class="de-preview-img" alt="" draggable="false" hidden />
         <!-- Interactive Selective Tap-Point Pins -->
         <div id="selective-pins-layer" class="selective-pins-layer" hidden></div>
+        <!-- Interactive Text Overlay Drag Handles -->
+        <div id="text-overlay-layer" class="text-overlay-layer" hidden></div>
+        <!-- Interactive Portrait Bokeh Focus Reticle -->
+        <div id="bokeh-focus-layer" class="bokeh-focus-layer" hidden></div>
+        <!-- Interactive Signature Drag Handle -->
+        <div id="signature-drag-layer" class="text-overlay-layer" hidden></div>
 
         <!-- Translucent Red Brush Mask Overlay Canvas -->
         <canvas id="mask-canvas" class="mask-canvas" hidden></canvas>
@@ -139,14 +170,23 @@
             <span id="slider-label">Exposure</span>
             <span id="slider-reset-hint" class="reset-hint" hidden>×2 reset</span>
           </button>
-          <span id="slider-value" class="slider-value">0.00 EV</span>
+          <div class="slider-header-right">
+            <span id="slider-value" class="slider-value">0.00 EV</span>
+            <button id="slider-done-btn" class="mini-btn primary done-confirm-btn" type="button" hidden>&#10003; Done</button>
+          </div>
         </div>
         <div id="active-slider-wrap" class="slider-wrap precision-slider">
           <span class="slider-ruler" aria-hidden="true"></span>
           <span id="slider-fill" class="slider-fill" aria-hidden="true"></span>
           <span id="slider-center-tick" class="slider-center-tick" aria-hidden="true"></span>
+          <button id="slider-suggest-spot" class="slider-suggest-spot" type="button" hidden title="Tap to apply suggested value" aria-label="Suggested value on meter"></button>
           <span id="slider-bubble" class="slider-bubble" aria-hidden="true">0.00 EV</span>
           <input id="active-slider" class="range-slider precision-input" type="range" min="-4" max="4" step="0.05" value="0" />
+        </div>
+        <div id="meter-mentor-strip" class="meter-mentor-strip" hidden>
+          <span id="mentor-status-badge" class="mentor-status-badge">SKIP</span>
+          <span id="mentor-tip-text" class="mentor-tip-text"></span>
+          <button id="mentor-apply-btn" class="mentor-apply-btn" type="button" hidden>Use</button>
         </div>
         <div id="tool-strip" class="tool-strip" role="tablist" aria-label="Tools"></div>
       </div>
@@ -242,6 +282,13 @@
 
       <!-- Grainy Film Panel -->
       <div id="film-panel" class="control-panel" hidden>
+        <div class="style-panel-header">
+          <span class="style-panel-title">Film &amp; Grain</span>
+          <div class="style-panel-actions">
+            <button id="film-reset-btn" class="mini-btn" type="button">Reset</button>
+            <button id="film-done-btn" class="mini-btn primary" type="button">&#10003; Done</button>
+          </div>
+        </div>
         <div id="film-preset-strip" class="tool-strip" role="tablist" aria-label="Film presets">
           <button class="tool-chip film-chip active" data-preset="0" type="button">None</button>
           <button class="tool-chip film-chip" data-preset="1" type="button">Warm Portrait</button>
@@ -275,12 +322,12 @@
           <span id="de-hint" class="de-hint">Drag, pinch &amp; twist on photo</span>
           <div class="crop-action-btns">
             <button id="de-reset-btn" class="mini-btn" type="button" disabled>Reset</button>
-            <button id="de-done-btn" class="mini-btn" type="button">Done</button>
+            <button id="de-done-btn" class="mini-btn primary" type="button">&#10003; Done</button>
           </div>
           <input
             id="overlay-input"
             type="file"
-            accept=".cr3,.dng,.arw,.nef,.jpg,.jpeg,.png,image/jpeg,image/png,image/x-adobe-dng"
+            accept=".cr3,.cr2,.dng,.arw,.nef,.raf,.orf,.rw2,.pef,.srw,.raw,.jpg,.jpeg,.png,image/jpeg,image/png,image/x-adobe-dng"
             hidden
           />
         </div>
@@ -489,44 +536,34 @@
         <div id="frame-exif-preview" class="de-hint"></div>
       </div>
 
-      <!-- Category Tabs + Searchable Tools Drawer Trigger -->
-      <nav class="category-tabs scrollable-tabs" aria-label="Adjustment categories">
-        <button id="tools-drawer-btn" class="cat-tab tools-trigger" type="button" aria-label="All tools">
-          <span>&#9776; Tools</span>
-        </button>
-        <button class="cat-tab active" data-cat="light" type="button">
-          <span>Light</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="color" type="button">
-          <span>Color</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="detail" type="button">
-          <span>Detail</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="film" type="button">
-          <span>Film</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="crop" type="button">
-          <span>Crop</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="brush" type="button">
-          <span>Brush</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="heal" type="button">
-          <span>Heal</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-        <button class="cat-tab" data-cat="blend" type="button">
-          <span>Blend</span>
-          <span class="cat-dot" hidden></span>
-        </button>
-      </nav>
+      <!-- Layer 9 Optical & Creative Style Tool Panel (dynamically populated by style_tools.js) -->
+      <div id="style-tool-panel" class="control-panel" hidden></div>
+
+      <!-- Outside Tiled Tool Tables (REFINE / FIX / STYLE — exact grid layout right on the dock) -->
+      <section id="outside-toolbox" class="outside-toolbox" aria-label="All editing tools">
+        <div class="outside-toolbox-bar">
+          <div class="outside-group-pills" id="outside-group-pills">
+            <button class="outside-tab active" data-ogroup="all" type="button">ALL</button>
+            <button class="outside-tab" data-ogroup="refine" type="button">REFINE</button>
+            <button class="outside-tab" data-ogroup="fix" type="button">FIX</button>
+            <button class="outside-tab" data-ogroup="style" type="button">STYLE</button>
+          </div>
+          <div class="outside-bar-actions">
+            <button id="tools-drawer-btn" class="outside-util-btn" type="button" title="Open full-screen tools grid" aria-label="Expand tools grid">
+              <svg class="tool-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>Grid</span>
+            </button>
+            <button id="outside-toggle-btn" class="outside-util-btn" type="button" aria-expanded="true" aria-controls="category-dock">
+              <span id="outside-toggle-label">Hide</span>
+              <span id="outside-toggle-arrow" aria-hidden="true">&#9662;</span>
+            </button>
+          </div>
+        </div>
+        <nav id="category-dock" class="outside-dock-tables" aria-label="All editing tools table"></nav>
+      </section>
 
       <!-- Active Mask Target Chip for AI Chat -->
       <div id="mask-target-strip" class="mask-target-strip" hidden>
@@ -666,7 +703,63 @@
     </aside>
   </div>
 
+  <!-- Headerless Raw Sensor Parameters Modal -->
+  <div id="raw-params-backdrop" class="sheet-backdrop" hidden>
+    <aside id="raw-params-sheet" class="sheet raw-params-sheet" role="dialog" aria-modal="true" aria-labelledby="raw-params-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 id="raw-params-title" class="sheet-title">Raw Sensor Parameters</h2>
+        <button id="raw-params-close" class="sheet-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="raw-params-form" class="raw-params-body" autocomplete="off">
+        <p id="raw-params-hint" class="de-hint"></p>
+        <div class="raw-params-grid">
+          <label class="raw-field">
+            <span>Width (px)</span>
+            <input id="raw-width-input" class="ai-chat-input raw-input" type="number" min="1" max="30000" required />
+          </label>
+          <label class="raw-field">
+            <span>Height (px)</span>
+            <input id="raw-height-input" class="ai-chat-input raw-input" type="number" min="1" max="30000" required />
+          </label>
+          <label class="raw-field">
+            <span>Bit Depth</span>
+            <select id="raw-bits-select" class="ai-chat-input raw-input">
+              <option value="8">8-bit unsigned</option>
+              <option value="10">10-bit unsigned</option>
+              <option value="12">12-bit unsigned</option>
+              <option value="16" selected>16-bit unsigned</option>
+            </select>
+          </label>
+          <label class="raw-field">
+            <span>Endianness</span>
+            <select id="raw-endian-select" class="ai-chat-input raw-input">
+              <option value="little" selected>Little Endian</option>
+              <option value="big">Big Endian</option>
+            </select>
+          </label>
+          <label class="raw-field raw-field-wide">
+            <span>Bayer Pattern</span>
+            <select id="raw-bayer-select" class="ai-chat-input raw-input">
+              <option value="RGGB" selected>RGGB</option>
+              <option value="BGGR">BGGR</option>
+              <option value="GRBG">GRBG</option>
+              <option value="GBRG">GBRG</option>
+              <option value="MONO">Monochrome</option>
+            </select>
+          </label>
+        </div>
+        <div id="raw-params-error" class="export-error" hidden></div>
+        <div class="raw-params-actions">
+          <button id="raw-params-cancel" class="mini-btn" type="button">Cancel</button>
+          <button id="raw-params-submit" class="mini-btn primary" type="submit">Decode RAW</button>
+        </div>
+      </form>
+    </aside>
+  </div>
+
   <script src="app.js" defer></script>
   <script src="pro_tools.js" defer></script>
+  <script src="style_tools.js" defer></script>
 </body>
 </html>

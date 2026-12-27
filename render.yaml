@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: rawseed
+    runtime: docker
+    plan: standard
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: GEMINI_API_KEY
+        sync: false

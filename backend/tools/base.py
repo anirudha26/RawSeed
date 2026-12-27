@@ -108,6 +108,58 @@ def gaussian_blur_f32(plane: np.ndarray, sigma: float) -> np.ndarray:
     return out
 
 
+def gaussian_blur_rgb_f32(rgb: np.ndarray, sigma: float) -> np.ndarray:
+    """Apply fast resolution-independent Gaussian blur across an RGB float32 array."""
+    if sigma < 0.25:
+        return rgb
+    return np.stack([gaussian_blur_f32(rgb[:, :, c], sigma) for c in range(3)], axis=2)
+
+
+def s_curve_smooth(x: np.ndarray, strength: float) -> np.ndarray:
+    """Strictly monotonic smoothstep S-curve in [0, 1] sRGB."""
+    sc = x * x * (3.0 - 2.0 * x)
+    return np.clip(x + strength * (sc - x), 0.0, 1.0)
+
+
+def apply_radial_vignette_srgb(srgb: np.ndarray, strength: float) -> np.ndarray:
+    """Apply smooth elliptical corner darkening in sRGB space (strength in [0, 1])."""
+    k = max(0.0, min(1.0, float(strength)))
+    if k < 1e-4:
+        return srgb
+    h, w = srgb.shape[:2]
+    yy = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    r2 = xx * xx + yy * yy
+    mask = smoothstep(0.35, 1.75, r2)
+    gain = np.clip(1.0 - 0.78 * k * mask, 0.0, 1.0)[:, :, None]
+    return np.clip(srgb * gain, 0.0, 1.0)
+
+
+def blend_srgb_mode(
+    base: np.ndarray, top: np.ndarray, mode: str = "normal", alpha: float | np.ndarray = 1.0
+) -> np.ndarray:
+    """Composite top sRGB layer over base sRGB layer using standard blend math."""
+    m = (mode or "normal").lower()
+    if m == "screen":
+        blended = 1.0 - (1.0 - base) * (1.0 - top)
+    elif m == "multiply":
+        blended = base * top
+    elif m == "overlay":
+        blended = np.where(base <= 0.5, 2.0 * base * top, 1.0 - 2.0 * (1.0 - base) * (1.0 - top))
+    elif m == "soft_light":
+        blended = (1.0 - 2.0 * top) * (base * base) + 2.0 * top * base
+    elif m == "lighten":
+        blended = np.maximum(base, top)
+    elif m == "darken":
+        blended = np.minimum(base, top)
+    elif m == "add":
+        blended = np.clip(base + top, 0.0, 1.0)
+    else:
+        blended = top
+    a = np.clip(alpha, 0.0, 1.0)
+    return np.clip(base * (1.0 - a) + np.clip(blended, 0.0, 1.0) * a, 0.0, 1.0)
+
+
 def default_scalar_active(value: Any, eps: float = 0.01) -> bool:
     return abs(float(value)) >= eps
 
