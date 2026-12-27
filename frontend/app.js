@@ -1,47 +1,76 @@
 (() => {
-  // ---- Tool Definitions ----
-  const CATEGORIES = {
-    light: ["exposure", "contrast", "highlights", "shadows", "whites", "blacks"],
-    color: ["temperature", "tint", "vibrance", "saturation"],
-    detail: ["ambiance", "clarity", "vignette"],
-    crop: ["straighten", "crop"],
-    brush: ["brush"],
-  };
+  // ---- Central Tool Registry (loaded from GET /api/tools) ----
+  let CATEGORIES = { light: [], color: [], detail: [], crop: [], brush: ["brush"] };
+  let SCALAR_TOOLS = [];
+  let TOOLS = {};
+  let registryReady = false;
 
-  const SCALAR_TOOLS = [
-    "exposure",
-    "contrast",
-    "highlights",
-    "shadows",
-    "whites",
-    "blacks",
-    "temperature",
-    "tint",
-    "vibrance",
-    "saturation",
-    "ambiance",
-    "clarity",
-    "vignette",
-    "straighten",
-  ];
+  function makeFormatter(spec) {
+    if (!spec.is_scalar) {
+      return (_, p) =>
+        p && p.aspect ? p.aspect : `${Math.round((p?.w ?? 1) * 100)}×${Math.round((p?.h ?? 1) * 100)}%`;
+    }
+    const dec = Number(spec.decimals || 0);
+    const unit = spec.unit || "";
+    return (v) => {
+      const n = Number(v || 0);
+      if (dec > 0) {
+        const eps = Math.pow(10, -(dec + 1));
+        if (Math.abs(n) < eps) return `${(0).toFixed(dec)}${unit}`;
+        return `${n >= 0 ? "+" : ""}${n.toFixed(dec)}${unit}`;
+      }
+      const r = Math.round(n);
+      return r !== 0 ? `${r > 0 ? "+" : ""}${r}${unit}` : `0${unit}`;
+    };
+  }
 
-  const TOOLS = {
-    exposure:    { label: "Exposure",    cat: "light",  min: -4,   max: 4,   step: 0.05, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV` },
-    contrast:    { label: "Contrast",    cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    highlights:  { label: "Highlights",  cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    shadows:     { label: "Shadows",     cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    whites:      { label: "Whites",      cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    blacks:      { label: "Blacks",      cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    temperature: { label: "Temperature", cat: "color",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    tint:        { label: "Tint",        cat: "color",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    vibrance:    { label: "Vibrance",    cat: "color",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    saturation:  { label: "Saturation",  cat: "color",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    ambiance:    { label: "Ambiance",    cat: "detail", min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    clarity:     { label: "Clarity",     cat: "detail", min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    vignette:    { label: "Vignette",    cat: "detail", min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
-    straighten:  { label: "Straighten",  cat: "crop",   min: -45,  max: 45,  step: 0.1,  fmt: (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}°` },
-    crop:        { label: "Crop",        cat: "crop",   fmt: (_, p) => p && p.aspect ? p.aspect : `${Math.round((p?.w ?? 1) * 100)}×${Math.round((p?.h ?? 1) * 100)}%` },
-  };
+  async function loadToolRegistry() {
+    if (registryReady) return;
+    const resp = await fetch("/api/tools", { cache: "no-store" });
+    if (!resp.ok) {
+      throw new Error(`Failed to load tool registry (HTTP ${resp.status}).`);
+    }
+    const data = await resp.json();
+    const cats = { brush: ["brush"] };
+    (data.categories || []).forEach((c) => {
+      cats[c.key] = [];
+    });
+
+    const scalar = [];
+    const toolsMap = {};
+    (data.tools || []).forEach((t) => {
+      if (!cats[t.category]) cats[t.category] = [];
+      cats[t.category].push(t.key);
+      if (t.is_scalar) scalar.push(t.key);
+      toolsMap[t.key] = {
+        key: t.key,
+        label: t.label,
+        cat: t.category,
+        min: t.min,
+        max: t.max,
+        step: t.step,
+        default: t.default ?? 0,
+        unit: t.unit || "",
+        decimals: t.decimals || 0,
+        isScalar: Boolean(t.is_scalar),
+        maskable: Boolean(t.maskable),
+        aiEnabled: Boolean(t.ai_enabled),
+        fmt: makeFormatter(t),
+      };
+    });
+
+    CATEGORIES = cats;
+    SCALAR_TOOLS = scalar;
+    TOOLS = toolsMap;
+    registryReady = true;
+
+    // Sync straighten slider bounds directly from registry.
+    if (TOOLS.straighten) {
+      straightenSlider.min = String(TOOLS.straighten.min);
+      straightenSlider.max = String(TOOLS.straighten.max);
+      straightenSlider.step = String(TOOLS.straighten.step);
+    }
+  }
 
   const DEFAULT_CROP = { x: 0, y: 0, w: 1, h: 1 };
   const MIN_CROP = 0.08;
@@ -112,6 +141,7 @@
   const maskTargetClearBtn = document.getElementById("mask-target-clear-btn");
 
   const aiResponseStrip = document.getElementById("ai-response-strip");
+  const aiResponseTag = document.getElementById("ai-response-tag");
   const aiExplanation = document.getElementById("ai-explanation");
   const aiResponseDismiss = document.getElementById("ai-response-dismiss");
   const aiPills = document.getElementById("ai-pills");
@@ -120,6 +150,15 @@
   const aiSendBtn = document.getElementById("ai-send-btn");
   const aiSendIcon = document.getElementById("ai-send-icon");
   const aiSendSpinner = document.getElementById("ai-send-spinner");
+  const suggestBtn = document.getElementById("suggest-btn");
+
+  const suggestBackdrop = document.getElementById("suggest-backdrop");
+  const suggestCloseBtn = document.getElementById("suggest-close-btn");
+  const suggestLoading = document.getElementById("suggest-loading");
+  const suggestError = document.getElementById("suggest-error");
+  const suggestContent = document.getElementById("suggest-content");
+  const suggestDiagnosis = document.getElementById("suggest-diagnosis");
+  const suggestOptionsList = document.getElementById("suggest-options-list");
 
   const editsBackdrop = document.getElementById("edits-backdrop");
   const editsCloseBtn = document.getElementById("edits-close-btn");
@@ -193,6 +232,7 @@
     isAiBusy = active;
     aiChatInput.disabled = active;
     aiSendBtn.disabled = active;
+    suggestBtn.disabled = active;
     aiSendIcon.hidden = active;
     aiSendSpinner.hidden = !active;
   }
@@ -203,7 +243,9 @@
     aiPills.innerHTML = "";
   }
 
-  function showAiResponse(explanation, changes) {
+  function showAiResponse(explanation, changes, { tagText = "AI", isMentor = false } = {}) {
+    aiResponseTag.textContent = tagText;
+    aiResponseTag.className = isMentor ? "mentor-tag" : "ai-tag";
     aiExplanation.textContent = explanation;
     aiExplanation.title = explanation;
     aiPills.innerHTML = "";
@@ -211,7 +253,7 @@
       const spec = TOOLS[chg.slider];
       const pill = document.createElement("button");
       pill.type = "button";
-      pill.className = "ai-pill";
+      pill.className = isMentor ? "mentor-pill" : "ai-pill";
       pill.textContent = `${chg.label || spec?.label || chg.slider} ${chg.formatted || spec?.fmt(chg.value) || chg.value}`;
       pill.addEventListener("click", () => {
         if (spec) selectCategory(spec.cat, chg.slider);
@@ -885,9 +927,10 @@
 
     editStack.forEach((step) => {
       const isAi = step.type === "ai";
+      const isMentor = isAi && step.source === "suggest";
       const isMask = step.type === "mask";
       const row = document.createElement("div");
-      row.className = `edit-row${isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${step.enabled ? "" : " disabled"}`;
+      row.className = `edit-row${isMentor ? " mentor-row" : isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${step.enabled ? "" : " disabled"}`;
 
       const toggle = document.createElement("button");
       toggle.type = "button";
@@ -954,8 +997,8 @@
         const titleRow = document.createElement("div");
         titleRow.className = "edit-row-ai-title";
         const tag = document.createElement("span");
-        tag.className = "ai-tag";
-        tag.textContent = "AI";
+        tag.className = isMentor ? "mentor-tag" : "ai-tag";
+        tag.textContent = isMentor ? "MENTOR" : "AI";
         const promptEl = document.createElement("span");
         promptEl.className = "edit-row-ai-prompt";
         promptEl.textContent = step.prompt;
@@ -970,7 +1013,7 @@
         pills.className = "ai-pills";
         step.changes.forEach((chg) => {
           const pill = document.createElement("span");
-          pill.className = "ai-pill static";
+          pill.className = isMentor ? "mentor-pill" : "ai-pill static";
           pill.textContent = `${chg.label} ${chg.formatted}`;
           pills.appendChild(pill);
         });
@@ -1322,6 +1365,7 @@
     formData.append("file", file);
 
     try {
+      await loadToolRegistry();
       const resp = await fetch("/api/upload", { method: "POST", body: formData });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
@@ -1366,7 +1410,7 @@
       clearMaskCanvas();
       maskDirty = false;
 
-      selectCategory("light", "exposure");
+      selectCategory("light", TOOLS.exposure ? "exposure" : (CATEGORIES.light && CATEGORIES.light[0]));
       updateIndicators();
       syncStageSize();
     } catch (err) {
@@ -1443,12 +1487,122 @@
     }
   }
 
+  // ---- Suggest Enhancements (Photography Mentor) ----
+  async function openSuggestOptions() {
+    if (!imageMeta || isAiBusy) return;
+    suggestBackdrop.hidden = false;
+    suggestLoading.hidden = false;
+    suggestError.hidden = true;
+    suggestContent.hidden = true;
+    suggestOptionsList.innerHTML = "";
+    setAiBusy(true);
+
+    try {
+      const resp = await fetch("/api/suggest-options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_id: imageMeta.image_id,
+          edits: getSerializedEdits({ includeCrop: true }),
+          mask_layers: getSerializedMaskLayers(),
+          current_values: getAllEffectiveValues(),
+        }),
+      });
+
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload.detail || `Could not get suggestions (HTTP ${resp.status}).`);
+      }
+
+      // Display diagnosis + 3 options WITHOUT applying any changes yet.
+      suggestDiagnosis.textContent = payload.diagnosis || "";
+      const options = Array.isArray(payload.options) ? payload.options : [];
+      options.forEach((opt, idx) => {
+        const card = document.createElement("div");
+        card.className = "option-card";
+
+        const head = document.createElement("div");
+        head.className = "option-card-head";
+        const num = document.createElement("span");
+        num.className = "option-num";
+        num.textContent = String(idx + 1);
+        const title = document.createElement("span");
+        title.className = "option-title";
+        title.textContent = opt.title || `Option ${idx + 1}`;
+        head.append(num, title);
+
+        const desc = document.createElement("p");
+        desc.className = "option-desc";
+        desc.textContent = opt.description || "";
+
+        const pills = document.createElement("div");
+        pills.className = "ai-pills";
+        const changes = Array.isArray(opt.changes) ? opt.changes : [];
+        changes.forEach((chg) => {
+          const pill = document.createElement("span");
+          pill.className = "mentor-pill";
+          pill.textContent = `${chg.label} ${chg.formatted}`;
+          pills.appendChild(pill);
+        });
+
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.className = "apply-option-btn";
+        applyBtn.textContent = "Apply Option";
+        applyBtn.disabled = changes.length === 0;
+        applyBtn.addEventListener("click", () => applySuggestedOption(opt));
+
+        card.append(head, desc, pills, applyBtn);
+        suggestOptionsList.appendChild(card);
+      });
+
+      suggestContent.hidden = false;
+    } catch (err) {
+      suggestError.textContent = err instanceof Error ? err.message : "Could not load suggestions.";
+      suggestError.hidden = false;
+    } finally {
+      suggestLoading.hidden = true;
+      setAiBusy(false);
+    }
+  }
+
+  function applySuggestedOption(opt) {
+    const changes = Array.isArray(opt.changes) ? opt.changes : [];
+    if (changes.length === 0) return;
+
+    editStack.push({
+      id: `mentor-${Date.now()}`,
+      type: "ai",
+      source: "suggest",
+      enabled: true,
+      prompt: opt.title || "Mentor Enhancement",
+      explanation: opt.description || "",
+      changes,
+    });
+
+    suggestBackdrop.hidden = true;
+    showAiResponse(
+      `${opt.title}: ${opt.description}`,
+      changes,
+      { tagText: "Learn As You Edit", isMentor: true }
+    );
+    syncActiveSlider();
+    if (activeCategory === "crop") syncCropControls();
+    updateIndicators();
+    scheduleRender(true);
+  }
+
   // ---- Wire Events ----
   uploadBtn.addEventListener("click", openPicker);
   emptyState.addEventListener("click", openPicker);
   errorDismiss.addEventListener("click", clearError);
   aiResponseDismiss.addEventListener("click", hideAiResponse);
   aiChatForm.addEventListener("submit", submitAiPrompt);
+  suggestBtn.addEventListener("click", openSuggestOptions);
+  suggestCloseBtn.addEventListener("click", () => { suggestBackdrop.hidden = true; });
+  suggestBackdrop.addEventListener("click", (e) => {
+    if (e.target === suggestBackdrop) suggestBackdrop.hidden = true;
+  });
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
@@ -1609,6 +1763,11 @@
   exportTiffBtn.addEventListener("click", () => runExport("tiff"));
 
   window.addEventListener("resize", syncStageSize);
+
+  // Preload central tool registry on boot.
+  loadToolRegistry().catch((err) => {
+    showError(err instanceof Error ? err.message : "Could not load editing tools.");
+  });
 
   let dragDepth = 0;
   viewer.addEventListener("dragenter", (e) => {

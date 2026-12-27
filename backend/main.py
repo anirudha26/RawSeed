@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from backend.ai_assistant import (
@@ -17,6 +17,7 @@ from backend.ai_assistant import (
     AiRequestError,
     get_api_key,
     suggest_edits,
+    suggest_enhancement_options,
 )
 from backend.image_engine import (
     ImageDecodeError,
@@ -31,33 +32,23 @@ from backend.image_engine import (
     render_preview,
     validate_extension,
 )
+from backend.tools import TOOL_REGISTRY, serialize_registry
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
-
-EditType = Literal[
-    "exposure",
-    "contrast",
-    "highlights",
-    "shadows",
-    "whites",
-    "blacks",
-    "ambiance",
-    "temperature",
-    "tint",
-    "vibrance",
-    "saturation",
-    "clarity",
-    "vignette",
-    "straighten",
-    "crop",
-]
 
 
 class EditStep(BaseModel):
     id: str = Field(..., min_length=1, max_length=64)
-    type: EditType
+    type: str
     enabled: bool = True
     params: dict[str, float] = Field(default_factory=dict)
+
+    @field_validator("type")
+    @classmethod
+    def validate_tool_type(cls, v: str) -> str:
+        if v not in TOOL_REGISTRY:
+            raise ValueError(f"Unknown editing tool '{v}'.")
+        return v
 
 
 class MaskLayer(BaseModel):
@@ -100,7 +91,14 @@ class AiEditRequest(BaseModel):
     active_mask_feather: float = Field(0.0, ge=0.0, le=100.0)
 
 
-app = FastAPI(title="RawSeed", version="0.4.0")
+class SuggestOptionsRequest(BaseModel):
+    image_id: str = Field(..., min_length=1, max_length=128)
+    edits: list[EditStep] = Field(default_factory=list)
+    mask_layers: list[MaskLayer] = Field(default_factory=list)
+    current_values: dict[str, float] = Field(default_factory=dict)
+
+
+app = FastAPI(title="RawSeed", version="0.5.0")
 
 
 @app.get("/api/health")
@@ -112,7 +110,14 @@ def health() -> dict:
         "has_image": cache.has_image(),
         "ai_configured": bool(get_api_key()),
         "ai_model": AI_MODEL_NAME,
+        "tool_count": len(TOOL_REGISTRY),
     }
+
+
+@app.get("/api/tools")
+def list_tools() -> dict:
+    """Return the central editing tool registry for frontend UI & Edit Stack."""
+    return serialize_registry()
 
 
 @app.post("/api/upload")
@@ -308,6 +313,30 @@ async def ai_edit(req: AiEditRequest) -> dict:
             req.current_values,
             overlay_jpeg,
             is_masked,
+        )
+    except AiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AiRequestError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return result
+
+
+@app.post("/api/suggest-options")
+async def suggest_options(req: SuggestOptionsRequest) -> dict:
+    """Ask Gemini photography mentor for a 2-line diagnosis + 3 enhancement options."""
+    cached = cache.get(req.image_id)
+    if cached is None:
+        raise HTTPException(status_code=404, detail="Image not found or replaced.")
+
+    edits_payload = [step.model_dump() for step in req.edits]
+    masks_payload = [layer.model_dump() for layer in req.mask_layers]
+    try:
+        clean_jpeg, _ = await run_in_threadpool(
+            render_ai_preview_jpegs, cached, edits_payload, masks_payload
+        )
+        result = await run_in_threadpool(
+            suggest_enhancement_options, clean_jpeg, req.current_values
         )
     except AiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
