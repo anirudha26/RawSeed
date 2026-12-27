@@ -103,6 +103,7 @@ class RenderRequest(BaseModel):
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
     double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
+    extra_layers: dict = Field(default_factory=dict)
 
 
 class ExportRequest(BaseModel):
@@ -111,6 +112,7 @@ class ExportRequest(BaseModel):
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
     double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
+    extra_layers: dict = Field(default_factory=dict)
     format: Literal["jpeg", "tiff"] = "jpeg"
 
 
@@ -121,6 +123,7 @@ class AiEditRequest(BaseModel):
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
     double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
+    extra_layers: dict = Field(default_factory=dict)
     current_values: dict[str, float] = Field(default_factory=dict)
     active_mask_id: str | None = None
     active_mask_feather: float = Field(0.0, ge=0.0, le=100.0)
@@ -132,10 +135,11 @@ class SuggestOptionsRequest(BaseModel):
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
     double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
+    extra_layers: dict = Field(default_factory=dict)
     current_values: dict[str, float] = Field(default_factory=dict)
 
 
-app = FastAPI(title="RawSeed", version="0.7.0")
+app = FastAPI(title="RawSeed", version="0.8.0")
 
 
 @app.get("/api/health")
@@ -327,7 +331,13 @@ async def render_image(req: RenderRequest) -> Response:
     de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
     try:
         jpeg_bytes, out_w, out_h, render_ms = await run_in_threadpool(
-            render_preview, cached, edits_payload, masks_payload, heals_payload, de_payload
+            render_preview,
+            cached,
+            edits_payload,
+            masks_payload,
+            heals_payload,
+            de_payload,
+            req.extra_layers,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
@@ -364,6 +374,7 @@ async def export_image(req: ExportRequest) -> Response:
             masks_payload,
             heals_payload,
             de_payload,
+            req.extra_layers,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}") from exc
@@ -416,6 +427,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
             req.active_mask_feather,
             heal_layers=heals_payload,
             double_exposure_layers=de_payload,
+            extra_layers=req.extra_layers,
         )
         result = await run_in_threadpool(
             suggest_edits,
@@ -452,6 +464,7 @@ async def suggest_options(req: SuggestOptionsRequest) -> dict:
             masks_payload,
             heal_layers=heals_payload,
             double_exposure_layers=de_payload,
+            extra_layers=req.extra_layers,
         )
         result = await run_in_threadpool(
             suggest_enhancement_options, clean_jpeg, req.current_values

@@ -141,10 +141,16 @@
   const sliderResetHint = document.getElementById("slider-reset-hint");
   const sliderValue = document.getElementById("slider-value");
   const sliderCenterTick = document.getElementById("slider-center-tick");
+  const activeSliderWrap = document.getElementById("active-slider-wrap");
+  const sliderFill = document.getElementById("slider-fill");
+  const sliderBubble = document.getElementById("slider-bubble");
   const activeSlider = document.getElementById("active-slider");
   const toolStrip = document.getElementById("tool-strip");
 
   const straightenLabelBtn = document.getElementById("straighten-label-btn");
+  const straightenSliderWrap = document.getElementById("straighten-slider-wrap");
+  const straightenFill = document.getElementById("straighten-fill");
+  const straightenBubble = document.getElementById("straighten-bubble");
   const straightenSlider = document.getElementById("straighten-slider");
   const straightenValue = document.getElementById("straighten-value");
   const rotateLeftBtn = document.getElementById("rotate-left-btn");
@@ -1035,19 +1041,23 @@
   }
 
   function updateIndicators() {
-    const activeSteps = editStack.filter((s) => s.enabled).length;
-    editsBadge.textContent = String(editStack.length);
-    editsBadge.hidden = editStack.length === 0;
-    resetAllBtn.disabled = editStack.length === 0;
+    const proCount = window.RawSeedPro?.countActiveSteps ? window.RawSeedPro.countActiveSteps() : 0;
+    const totalCount = editStack.length + proCount;
+    const activeSteps = editStack.filter((s) => s.enabled).length + proCount;
+    editsBadge.textContent = String(totalCount);
+    editsBadge.hidden = totalCount === 0;
+    resetAllBtn.disabled = totalCount === 0;
     editsBtn.title = `View Edits (${activeSteps} active)`;
 
     catTabs.forEach((tab) => {
       const cat = tab.dataset.cat;
+      if (!cat || !CATEGORIES[cat]) return;
       const hasAny = CATEGORIES[cat].some((toolKey) => isToolModified(toolKey));
-      tab.querySelector(".cat-dot").hidden = !hasAny;
+      const dot = tab.querySelector(".cat-dot");
+      if (dot) dot.hidden = !hasAny;
     });
 
-    if (activeCategory !== "crop" && activeCategory !== "brush" && activeCategory !== "heal" && activeCategory !== "film" && activeCategory !== "blend") {
+    if (!CUSTOM_CATS.includes(activeCategory)) {
       toolStrip.querySelectorAll(".tool-chip").forEach((chip) => {
         chip.classList.toggle("modified", isToolModified(chip.dataset.tool));
       });
@@ -1060,6 +1070,18 @@
     updateMaskOverlayUI();
     if (!editsBackdrop.hidden) renderEditsList();
   }
+
+  const PRO_CATS = ["curves", "hsl", "grade", "selective", "perspective", "frames"];
+  const CUSTOM_CATS = ["crop", "brush", "heal", "film", "blend", ...PRO_CATS];
+  const proState = {
+    curves: { enabled: true, rgb: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
+    hsl: { enabled: true, red: { h: 0, s: 0, l: 0 }, orange: { h: 0, s: 0, l: 0 }, yellow: { h: 0, s: 0, l: 0 }, green: { h: 0, s: 0, l: 0 }, aqua: { h: 0, s: 0, l: 0 }, blue: { h: 0, s: 0, l: 0 }, purple: { h: 0, s: 0, l: 0 }, magenta: { h: 0, s: 0, l: 0 } },
+    color_grade: { enabled: true, shadows: { hue: 210, strength: 0 }, midtones: { hue: 40, strength: 0 }, highlights: { hue: 35, strength: 0 }, balance: 0 },
+    selective: [],
+    perspective: { enabled: true, vertical: 0, horizontal: 0, rotate: 0 },
+    frames: { enabled: true, style: "none", width: 6, caption: false },
+  };
+  let extraBuilder = () => ({});
 
   // ---- Render Engine (throttled + AbortController) ----
   function scheduleRender(immediate = false) {
@@ -1079,8 +1101,9 @@
     const maskLayers = includeCrop ? getSerializedMaskLayers() : [];
     const healLayers = includeCrop ? getSerializedHealLayers() : [];
     const deLayers = includeCrop ? getSerializedDoubleLayers() : [];
+    const extraLayers = extraBuilder();
 
-    if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0 && deLayers.length === 0) {
+    if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0 && deLayers.length === 0 && Object.keys(extraLayers).length === 0) {
       if (renderAbort) renderAbort.abort();
       renderIndicator.hidden = true;
       revokeUrl(renderedBlobUrl);
@@ -1105,6 +1128,7 @@
           mask_layers: maskLayers,
           heal_layers: healLayers,
           double_exposure_layers: deLayers,
+          extra_layers: extraLayers,
         }),
         signal: controller.signal,
       });
@@ -1142,7 +1166,7 @@
 
   // ---- UI Sync ----
   function renderToolStrip() {
-    if (["crop", "brush", "heal", "film", "blend"].includes(activeCategory)) return;
+    if (CUSTOM_CATS.includes(activeCategory)) return;
     const list = CATEGORIES[activeCategory];
     toolStrip.innerHTML = "";
     list.forEach((toolKey) => {
@@ -1158,18 +1182,90 @@
     });
   }
 
+  function updatePrecisionSliderUI(input, fillEl, bubbleEl, formattedText, { centerTickEl } = {}) {
+    const min = parseFloat(input.min);
+    const max = parseFloat(input.max);
+    const val = parseFloat(input.value);
+    const span = max - min || 1;
+    const t = Math.max(0, Math.min(1, (val - min) / span));
+    const isBipolar = min < 0 && max > 0;
+    const zeroT = isBipolar ? Math.max(0, Math.min(1, (0 - min) / span)) : 0;
+
+    if (centerTickEl) {
+      centerTickEl.hidden = !isBipolar;
+      if (isBipolar) {
+        centerTickEl.style.left = `calc(7px + ${zeroT.toFixed(4)} * (100% - 14px))`;
+      }
+    }
+
+    if (fillEl) {
+      const startT = Math.min(zeroT, t);
+      const endT = Math.max(zeroT, t);
+      fillEl.style.left = `calc(7px + ${startT.toFixed(4)} * (100% - 14px))`;
+      fillEl.style.width = `calc(${(endT - startT).toFixed(4)} * (100% - 14px))`;
+    }
+
+    if (bubbleEl) {
+      bubbleEl.style.left = `calc(7px + ${t.toFixed(4)} * (100% - 14px))`;
+      bubbleEl.textContent = formattedText;
+    }
+  }
+
+  function applyMagneticZero(input) {
+    const min = parseFloat(input.min);
+    const max = parseFloat(input.max);
+    const val = parseFloat(input.value);
+    if (min < 0 && max > 0) {
+      const span = max - min;
+      if (Math.abs(val) <= span * 0.018) {
+        input.value = "0";
+        return 0;
+      }
+    }
+    return val;
+  }
+
+  function bindPrecisionDrag(wrapEl, inputEl) {
+    if (!wrapEl || !inputEl) return;
+    const start = () => wrapEl.classList.add("is-dragging");
+    const end = () => wrapEl.classList.remove("is-dragging");
+    inputEl.addEventListener("pointerdown", start);
+    inputEl.addEventListener("pointerup", end);
+    inputEl.addEventListener("pointercancel", end);
+    inputEl.addEventListener("blur", end);
+  }
+
+  function bindDoubleTap(el, onDoubleTap) {
+    if (!el) return;
+    let lastTap = 0;
+    el.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      onDoubleTap();
+    });
+    el.addEventListener("touchend", () => {
+      const now = Date.now();
+      if (now - lastTap > 40 && now - lastTap < 320) {
+        lastTap = 0;
+        onDoubleTap();
+      } else {
+        lastTap = now;
+      }
+    });
+  }
+
   function syncActiveSlider() {
     const spec = TOOLS[activeTool];
-    if (!spec || ["crop", "brush", "heal", "film", "blend"].includes(activeCategory)) return;
+    if (!spec || CUSTOM_CATS.includes(activeCategory)) return;
     const val = getEffectiveScalar(activeTool);
+    const formatted = spec.fmt(val);
     sliderLabel.textContent = spec.label;
     activeSlider.min = String(spec.min);
     activeSlider.max = String(spec.max);
     activeSlider.step = String(spec.step);
     activeSlider.value = String(val);
-    sliderCenterTick.hidden = Number(spec.min) >= 0;
-    sliderValue.textContent = spec.fmt(val);
+    sliderValue.textContent = formatted;
     sliderResetHint.hidden = Math.abs(val) < 1e-4;
+    updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
     toolStrip.querySelectorAll(".tool-chip").forEach((c) => {
       c.classList.toggle("active", c.dataset.tool === activeTool);
     });
@@ -1177,8 +1273,10 @@
 
   function syncCropControls() {
     const strVal = getEffectiveScalar("straighten");
+    const strFmt = TOOLS.straighten.fmt(strVal);
     straightenSlider.value = String(strVal);
-    straightenValue.textContent = TOOLS.straighten.fmt(strVal);
+    straightenValue.textContent = strFmt;
+    updatePrecisionSliderUI(straightenSlider, straightenFill, straightenBubble, strFmt);
 
     const rotStep = findManualStep("rotate");
     const rotDeg = rotStep && rotStep.enabled ? ((Math.round(rotStep.params.value || 0) % 360) + 360) % 360 : 0;
@@ -1240,7 +1338,7 @@
       tab.classList.toggle("active", tab.dataset.cat === cat);
     });
 
-    sliderPanel.hidden = ["crop", "brush", "heal", "film", "blend"].includes(cat);
+    sliderPanel.hidden = CUSTOM_CATS.includes(cat);
     cropPanel.hidden = cat !== "crop";
     cropOverlay.hidden = cat !== "crop";
     brushPanel.hidden = cat !== "brush";
@@ -1248,6 +1346,12 @@
     healCanvas.hidden = cat !== "heal";
     filmPanel.hidden = cat !== "film";
     blendPanel.hidden = cat !== "blend";
+    PRO_CATS.forEach((pk) => {
+      const panel = document.getElementById(`${pk}-panel`);
+      if (panel) panel.hidden = cat !== pk;
+    });
+    const pinsLayer = document.getElementById("selective-pins-layer");
+    if (pinsLayer) pinsLayer.hidden = cat !== "selective";
     if (cat !== "blend") dePreviewImg.hidden = true;
     imageStage.classList.toggle("painting", cat === "brush" || cat === "heal");
     imageStage.classList.toggle("blending", cat === "blend" && Boolean(findDoubleLayer()));
@@ -1272,6 +1376,9 @@
       if (wasCrop) scheduleRender(true);
     } else if (cat === "blend") {
       syncBlendControls();
+      if (wasCrop) scheduleRender(true);
+    } else if (PRO_CATS.includes(cat)) {
+      if (window.RawSeedPro?.onSelectCategory) window.RawSeedPro.onSelectCategory(cat);
       if (wasCrop) scheduleRender(true);
     } else {
       if (preferredTool && CATEGORIES[cat].includes(preferredTool)) {
@@ -1308,10 +1415,13 @@
   // ---- View Edits List ----
   function renderEditsList() {
     editsList.innerHTML = "";
-    if (editStack.length === 0) {
+    if (window.RawSeedPro?.renderEditCards) {
+      window.RawSeedPro.renderEditCards(editsList);
+    }
+    if (editStack.length === 0 && editsList.children.length === 0) {
       const empty = document.createElement("div");
       empty.className = "edits-empty";
-      empty.textContent = "No edits yet — adjust a slider, paint a mask, or use the chat bar.";
+      empty.textContent = "No edits yet — open Tools, adjust a slider, or use the chat bar.";
       editsList.appendChild(empty);
       return;
     }
@@ -1551,6 +1661,7 @@
           mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
           heal_layers: getSerializedHealLayers(),
           double_exposure_layers: getSerializedDoubleLayers(),
+          extra_layers: extraBuilder(),
           current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
           active_mask_id: isMasked ? targetLayer.maskId : null,
           active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
@@ -1790,7 +1901,12 @@
       return;
     }
 
-    if (editStack.filter((s) => s.enabled).length === 0) return;
+    if (activeCategory === "selective") {
+      if (window.RawSeedPro?.onStageTap) window.RawSeedPro.onStageTap(e, imageStage);
+      return;
+    }
+
+    if (editStack.filter((s) => s.enabled).length === 0 && Object.keys(extraBuilder()).length === 0) return;
     e.preventDefault();
     isComparing = true;
     updateDisplayedImage();
@@ -2036,6 +2152,7 @@
           mask_layers: getSerializedMaskLayers(),
           heal_layers: getSerializedHealLayers(),
           double_exposure_layers: getSerializedDoubleLayers(),
+          extra_layers: extraBuilder(),
           format,
         }),
       });
@@ -2092,6 +2209,7 @@
           mask_layers: getSerializedMaskLayers(),
           heal_layers: getSerializedHealLayers(),
           double_exposure_layers: getSerializedDoubleLayers(),
+          extra_layers: extraBuilder(),
           current_values: getAllEffectiveValues(),
         }),
       });
@@ -2196,36 +2314,49 @@
     if (file) handleFile(file);
   });
 
-  // Standard slider events
+  // Standard precision slider events
+  bindPrecisionDrag(activeSliderWrap, activeSlider);
   activeSlider.addEventListener("input", () => {
-    const val = parseFloat(activeSlider.value);
+    const val = applyMagneticZero(activeSlider);
     const spec = TOOLS[activeTool];
-    sliderValue.textContent = spec.fmt(val);
+    const formatted = spec.fmt(val);
+    sliderValue.textContent = formatted;
     sliderResetHint.hidden = Math.abs(val) < 1e-4;
+    updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
     commitScalarEdit(activeTool, val, false);
   });
   activeSlider.addEventListener("change", () => {
-    commitScalarEdit(activeTool, parseFloat(activeSlider.value), true);
+    const val = applyMagneticZero(activeSlider);
+    commitScalarEdit(activeTool, val, true);
   });
-  sliderLabelBtn.addEventListener("dblclick", () => {
+  bindDoubleTap(sliderLabelBtn, () => {
+    const spec = TOOLS[activeTool];
+    const formatted = spec.fmt(0);
     activeSlider.value = "0";
-    sliderValue.textContent = TOOLS[activeTool].fmt(0);
+    sliderValue.textContent = formatted;
     sliderResetHint.hidden = true;
+    updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
     commitScalarEdit(activeTool, 0, true);
   });
 
-  // Straighten slider
+  // Straighten precision slider
+  bindPrecisionDrag(straightenSliderWrap, straightenSlider);
   straightenSlider.addEventListener("input", () => {
-    const val = parseFloat(straightenSlider.value);
-    straightenValue.textContent = TOOLS.straighten.fmt(val);
+    const val = applyMagneticZero(straightenSlider);
+    const formatted = TOOLS.straighten.fmt(val);
+    straightenValue.textContent = formatted;
+    updatePrecisionSliderUI(straightenSlider, straightenFill, straightenBubble, formatted);
     commitScalarEdit("straighten", val, false);
   });
   straightenSlider.addEventListener("change", () => {
-    commitScalarEdit("straighten", parseFloat(straightenSlider.value), true);
+    const val = applyMagneticZero(straightenSlider);
+    commitScalarEdit("straighten", val, true);
   });
-  straightenLabelBtn.addEventListener("dblclick", () => {
+  bindDoubleTap(straightenLabelBtn, () => {
+    const formatted = TOOLS.straighten.fmt(0);
     straightenSlider.value = "0";
-    straightenValue.textContent = TOOLS.straighten.fmt(0);
+    straightenValue.textContent = formatted;
+    updatePrecisionSliderUI(straightenSlider, straightenFill, straightenBubble, formatted);
     commitScalarEdit("straighten", 0, true);
   });
 
@@ -2476,6 +2607,7 @@
 
   // Category tabs
   catTabs.forEach((tab) => {
+    if (!tab.dataset.cat) return;
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
   });
 
@@ -2498,6 +2630,7 @@
         revokeUrl(s.previewBlobUrl);
       }
     });
+    if (window.RawSeedPro?.resetAll) window.RawSeedPro.resetAll();
     dePreviewImg.hidden = true;
     editStack = [];
     activeMaskLayerId = null;
@@ -2532,6 +2665,21 @@
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     });
   }
+
+  // Expose minimal clean bridge for Layer 8 pro_tools.js module.
+  window.RawSeedBridge = {
+    proState,
+    setExtraBuilder: (fn) => { extraBuilder = fn; },
+    selectCategory: (cat, tool) => selectCategory(cat, tool),
+    scheduleRender: (imm) => scheduleRender(imm),
+    updateIndicators: () => updateIndicators(),
+    isToolModified: (k) => isToolModified(k),
+    getImageMeta: () => imageMeta,
+    closeEditsDrawer: () => { editsBackdrop.hidden = true; },
+    getImageStage: () => imageStage,
+    getActiveCategory: () => activeCategory,
+    getTools: () => TOOLS,
+  };
 
   let dragDepth = 0;
   viewer.addEventListener("dragenter", (e) => {

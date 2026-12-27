@@ -23,6 +23,7 @@ TOOL = ToolSpec(
     key="vignette",
     label="Vignette",
     category="detail",
+    group="style",
     order=70,
     min_val=-100.0,
     max_val=100.0,

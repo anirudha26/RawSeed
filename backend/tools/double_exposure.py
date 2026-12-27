@@ -102,6 +102,7 @@ TOOL = ToolSpec(
     key="double_exposure",
     label="Double Exposure",
     category="blend",
+    group="style",
     order=67,
     is_scalar=False,
     maskable=False,

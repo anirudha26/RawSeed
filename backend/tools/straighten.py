@@ -47,6 +47,7 @@ TOOL = ToolSpec(
     key="straighten",
     label="Straighten",
     category="crop",
+    group="fix",
     order=30,
     min_val=-45.0,
     max_val=45.0,

@@ -40,6 +40,7 @@ TOOL = ToolSpec(
     key="crop",
     label="Crop",
     category="crop",
+    group="fix",
     order=35,
     is_scalar=False,
     maskable=False,

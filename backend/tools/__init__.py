@@ -88,6 +88,12 @@ def format_value(key: str, value: float) -> str:
 def serialize_registry() -> dict[str, Any]:
     """Return JSON-serializable metadata for frontend & API consumers."""
     return {
+        "groups": [
+            {"key": "all", "label": "ALL"},
+            {"key": "refine", "label": "REFINE"},
+            {"key": "fix", "label": "FIX"},
+            {"key": "style", "label": "STYLE"},
+        ],
         "categories": list(CATEGORY_ORDER),
         "tools": [t.to_public_dict() for t in ORDERED_TOOLS],
     }

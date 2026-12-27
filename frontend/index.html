@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0b0d" />
+  <meta name="theme-color" content="#080809" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -87,6 +87,8 @@
         <img id="preview-img" class="preview-img" alt="Working preview" draggable="false" />
         <!-- Live GPU-accelerated Double Exposure transform preview during drag/pinch/rotate -->
         <img id="de-preview-img" class="de-preview-img" alt="" draggable="false" hidden />
+        <!-- Interactive Selective Tap-Point Pins -->
+        <div id="selective-pins-layer" class="selective-pins-layer" hidden></div>
 
         <!-- Translucent Red Brush Mask Overlay Canvas -->
         <canvas id="mask-canvas" class="mask-canvas" hidden></canvas>
@@ -135,13 +137,16 @@
         <div class="slider-header">
           <button id="slider-label-btn" class="slider-label-btn" type="button" title="Double-tap to reset">
             <span id="slider-label">Exposure</span>
-            <span id="slider-reset-hint" class="reset-hint" hidden>tap ×2 to reset</span>
+            <span id="slider-reset-hint" class="reset-hint" hidden>×2 reset</span>
           </button>
           <span id="slider-value" class="slider-value">0.00 EV</span>
         </div>
-        <div class="slider-wrap">
+        <div id="active-slider-wrap" class="slider-wrap precision-slider">
+          <span class="slider-ruler" aria-hidden="true"></span>
+          <span id="slider-fill" class="slider-fill" aria-hidden="true"></span>
           <span id="slider-center-tick" class="slider-center-tick" aria-hidden="true"></span>
-          <input id="active-slider" class="range-slider" type="range" min="-4" max="4" step="0.05" value="0" />
+          <span id="slider-bubble" class="slider-bubble" aria-hidden="true">0.00 EV</span>
+          <input id="active-slider" class="range-slider precision-input" type="range" min="-4" max="4" step="0.05" value="0" />
         </div>
         <div id="tool-strip" class="tool-strip" role="tablist" aria-label="Tools"></div>
       </div>
@@ -154,9 +159,12 @@
           </button>
           <span id="straighten-value" class="slider-value">0.0°</span>
         </div>
-        <div class="slider-wrap">
+        <div id="straighten-slider-wrap" class="slider-wrap precision-slider">
+          <span class="slider-ruler" aria-hidden="true"></span>
+          <span id="straighten-fill" class="slider-fill" aria-hidden="true"></span>
           <span class="slider-center-tick" aria-hidden="true"></span>
-          <input id="straighten-slider" class="range-slider" type="range" min="-45" max="45" step="0.1" value="0" />
+          <span id="straighten-bubble" class="slider-bubble" aria-hidden="true">0.0°</span>
+          <input id="straighten-slider" class="range-slider precision-input" type="range" min="-45" max="45" step="0.1" value="0" />
         </div>
         <div class="crop-transform-row">
           <button id="rotate-left-btn" class="mini-btn transform-btn" type="button" title="Rotate 90° left">&#8634; 90°</button>
@@ -312,8 +320,180 @@
         </div>
       </div>
 
-      <!-- Category Tabs (horizontally scrollable for phone ergonomics) -->
+      <!-- Pro Tool Panels (Layer 8) -->
+      <div id="curves-panel" class="control-panel" hidden>
+        <div class="pro-top-row">
+          <div class="segmented">
+            <button class="seg-btn curve-ch-btn active" data-ch="rgb" type="button">RGB</button>
+            <button class="seg-btn curve-ch-btn" data-ch="r" type="button">R</button>
+            <button class="seg-btn curve-ch-btn" data-ch="g" type="button">G</button>
+            <button class="seg-btn curve-ch-btn" data-ch="b" type="button">B</button>
+          </div>
+          <div class="crop-action-btns">
+            <button id="curves-reset-ch-btn" class="mini-btn" type="button">Reset Ch</button>
+            <button id="curves-reset-all-btn" class="mini-btn" type="button">Reset All</button>
+            <button id="curves-done-btn" class="mini-btn primary" type="button">Done</button>
+          </div>
+        </div>
+        <div class="curves-graph-wrap">
+          <svg id="curves-svg" class="curves-svg" viewBox="0 0 256 256" preserveAspectRatio="none" aria-label="Tone curve editor">
+            <line x1="64" y1="0" x2="64" y2="256" class="curve-grid" />
+            <line x1="128" y1="0" x2="128" y2="256" class="curve-grid" />
+            <line x1="192" y1="0" x2="192" y2="256" class="curve-grid" />
+            <line x1="0" y1="64" x2="256" y2="64" class="curve-grid" />
+            <line x1="0" y1="128" x2="256" y2="128" class="curve-grid" />
+            <line x1="0" y1="192" x2="256" y2="192" class="curve-grid" />
+            <line x1="0" y1="256" x2="256" y2="0" class="curve-diag" />
+            <path id="curves-path" class="curve-path" d="M0,256 L256,0" />
+            <g id="curves-points"></g>
+          </svg>
+        </div>
+      </div>
+
+      <div id="hsl-panel" class="control-panel" hidden>
+        <div id="hsl-channel-strip" class="tool-strip">
+          <button class="tool-chip hsl-ch-btn active" data-hsl="red" type="button"><span class="hsl-dot" style="background:#ef4444"></span>Red</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="orange" type="button"><span class="hsl-dot" style="background:#f97316"></span>Orange</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="yellow" type="button"><span class="hsl-dot" style="background:#eab308"></span>Yellow</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="green" type="button"><span class="hsl-dot" style="background:#22c55e"></span>Green</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="aqua" type="button"><span class="hsl-dot" style="background:#06b6d4"></span>Aqua</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="blue" type="button"><span class="hsl-dot" style="background:#3b82f6"></span>Blue</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="purple" type="button"><span class="hsl-dot" style="background:#8b5cf6"></span>Purple</button>
+          <button class="tool-chip hsl-ch-btn" data-hsl="magenta" type="button"><span class="hsl-dot" style="background:#ec4899"></span>Magenta</button>
+        </div>
+        <div class="de-sliders-grid">
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Hue</span><span id="hsl-h-val" class="slider-value">0</span></div>
+            <input id="hsl-h-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Sat</span><span id="hsl-s-val" class="slider-value">0</span></div>
+            <input id="hsl-s-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Lum</span><span id="hsl-l-val" class="slider-value">0</span></div>
+            <input id="hsl-l-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+        </div>
+        <div class="pro-top-row">
+          <button id="hsl-reset-ch-btn" class="mini-btn" type="button">Reset Color</button>
+          <div class="crop-action-btns">
+            <button id="hsl-reset-all-btn" class="mini-btn" type="button">Reset All</button>
+            <button id="hsl-done-btn" class="mini-btn primary" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="grade-panel" class="control-panel" hidden>
+        <div class="pro-top-row">
+          <div class="segmented">
+            <button class="seg-btn grade-zone-btn active" data-zone="shadows" type="button">Shadows</button>
+            <button class="seg-btn grade-zone-btn" data-zone="midtones" type="button">Midtones</button>
+            <button class="seg-btn grade-zone-btn" data-zone="highlights" type="button">Highlights</button>
+          </div>
+          <div class="crop-action-btns">
+            <button id="grade-reset-btn" class="mini-btn" type="button">Reset</button>
+            <button id="grade-done-btn" class="mini-btn primary" type="button">Done</button>
+          </div>
+        </div>
+        <div class="grade-layout">
+          <canvas id="grade-wheel" class="grade-wheel" width="110" height="110" aria-label="Color grading wheel"></canvas>
+          <div class="grade-sliders">
+            <div class="brush-slider-col">
+              <div class="slider-header"><span class="brush-label">Hue</span><span id="grade-hue-val" class="slider-value">0°</span></div>
+              <input id="grade-hue-slider" class="range-slider compact hue-track" type="range" min="0" max="360" step="1" value="0" />
+            </div>
+            <div class="brush-slider-col">
+              <div class="slider-header"><span class="brush-label">Strength</span><span id="grade-str-val" class="slider-value">0</span></div>
+              <input id="grade-str-slider" class="range-slider compact" type="range" min="0" max="100" step="1" value="0" />
+            </div>
+            <div class="brush-slider-col">
+              <div class="slider-header"><span class="brush-label">Balance</span><span id="grade-bal-val" class="slider-value">0</span></div>
+              <input id="grade-bal-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="selective-panel" class="control-panel" hidden>
+        <div class="pro-top-row">
+          <span id="sel-status" class="de-hint">Tap the photo to drop a control pin</span>
+          <div class="crop-action-btns">
+            <button id="sel-del-btn" class="mini-btn" type="button" disabled>Delete Pin</button>
+            <button id="sel-done-btn" class="mini-btn primary" type="button">Done</button>
+          </div>
+        </div>
+        <div id="sel-sliders" class="sel-sliders-grid" hidden>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Radius</span><span id="sel-rad-val" class="slider-value">25%</span></div>
+            <input id="sel-rad-slider" class="range-slider compact" type="range" min="5" max="60" step="1" value="25" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Bright</span><span id="sel-br-val" class="slider-value">0</span></div>
+            <input id="sel-br-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Contrast</span><span id="sel-co-val" class="slider-value">0</span></div>
+            <input id="sel-co-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Sat</span><span id="sel-sa-val" class="slider-value">0</span></div>
+            <input id="sel-sa-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+        </div>
+      </div>
+
+      <div id="perspective-panel" class="control-panel" hidden>
+        <div class="de-sliders-grid">
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Vertical</span><span id="persp-v-val" class="slider-value">0</span></div>
+            <input id="persp-v-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Horizontal</span><span id="persp-h-val" class="slider-value">0</span></div>
+            <input id="persp-h-slider" class="range-slider compact" type="range" min="-100" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Rotate</span><span id="persp-r-val" class="slider-value">0°</span></div>
+            <input id="persp-r-slider" class="range-slider compact" type="range" min="-45" max="45" step="0.5" value="0" />
+          </div>
+        </div>
+        <div class="pro-top-row">
+          <span class="de-hint">Auto-crops black edges cleanly</span>
+          <div class="crop-action-btns">
+            <button id="persp-reset-btn" class="mini-btn" type="button">Reset</button>
+            <button id="persp-done-btn" class="mini-btn primary" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="frames-panel" class="control-panel" hidden>
+        <div class="pro-top-row">
+          <div class="segmented">
+            <button class="seg-btn frame-style-btn active" data-fstyle="none" type="button">Off</button>
+            <button class="seg-btn frame-style-btn" data-fstyle="white" type="button">White</button>
+            <button class="seg-btn frame-style-btn" data-fstyle="black" type="button">Black</button>
+          </div>
+          <button id="frames-done-btn" class="mini-btn primary" type="button">Done</button>
+        </div>
+        <div class="brush-sliders-grid">
+          <div class="brush-slider-col">
+            <div class="slider-header"><span class="brush-label">Border Width</span><span id="frame-w-val" class="slider-value">6%</span></div>
+            <input id="frame-w-slider" class="range-slider compact" type="range" min="1" max="20" step="1" value="6" />
+          </div>
+          <div class="frame-caption-col">
+            <span class="brush-label">EXIF Caption</span>
+            <button id="frame-caption-toggle" class="toggle-switch" type="button" aria-pressed="false" aria-label="Toggle EXIF caption"></button>
+          </div>
+        </div>
+        <div id="frame-exif-preview" class="de-hint"></div>
+      </div>
+
+      <!-- Category Tabs + Searchable Tools Drawer Trigger -->
       <nav class="category-tabs scrollable-tabs" aria-label="Adjustment categories">
+        <button id="tools-drawer-btn" class="cat-tab tools-trigger" type="button" aria-label="All tools">
+          <span>&#9776; Tools</span>
+        </button>
         <button class="cat-tab active" data-cat="light" type="button">
           <span>Light</span>
           <span class="cat-dot" hidden></span>
@@ -465,6 +645,28 @@
     </aside>
   </div>
 
+  <!-- Searchable Category Drawer (ALL / REFINE / FIX / STYLE) -->
+  <div id="tools-drawer-backdrop" class="sheet-backdrop" hidden>
+    <aside id="tools-drawer-sheet" class="sheet tools-drawer-sheet" role="dialog" aria-modal="true" aria-labelledby="tools-drawer-title">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-header">
+        <h2 id="tools-drawer-title" class="sheet-title">Tools</h2>
+        <button id="tools-drawer-close" class="sheet-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="tools-drawer-body">
+        <input id="tools-search-input" class="ai-chat-input tools-search" type="search" placeholder="Search tools… e.g. curves, hsl, frame" aria-label="Search editing tools" />
+        <div id="tools-group-pills" class="tools-group-pills">
+          <button class="tool-chip drawer-group-btn active" data-group="all" type="button">ALL</button>
+          <button class="tool-chip drawer-group-btn" data-group="refine" type="button">REFINE</button>
+          <button class="tool-chip drawer-group-btn" data-group="fix" type="button">FIX</button>
+          <button class="tool-chip drawer-group-btn" data-group="style" type="button">STYLE</button>
+        </div>
+        <div id="tools-drawer-grid" class="tools-drawer-grid"></div>
+      </div>
+    </aside>
+  </div>
+
   <script src="app.js" defer></script>
+  <script src="pro_tools.js" defer></script>
 </body>
 </html>

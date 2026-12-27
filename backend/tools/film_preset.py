@@ -130,6 +130,7 @@ TOOL = ToolSpec(
     key="film_preset",
     label="Film Preset",
     category="film",
+    group="style",
     order=68,
     min_val=0.0,
     max_val=5.0,

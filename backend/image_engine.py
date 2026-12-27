@@ -156,6 +156,81 @@ def _encode_original_preview(linear_small: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def _format_exif_caption(
+    model: str = "",
+    focal: float | None = None,
+    aperture: float | None = None,
+    shutter: str = "",
+    iso: str = "",
+) -> str:
+    parts: list[str] = []
+    if model:
+        parts.append(model.strip())
+    if focal and focal > 0:
+        f_txt = f"{int(round(focal))}mm" if abs(focal - round(focal)) < 0.05 else f"{focal:.1f}mm"
+        parts.append(f_txt)
+    if aperture and aperture > 0:
+        a_txt = f"f/{int(round(aperture))}" if abs(aperture - round(aperture)) < 0.05 else f"f/{aperture:.1f}"
+        parts.append(a_txt)
+    if shutter:
+        parts.append(shutter)
+    if iso:
+        parts.append(f"ISO {iso}")
+    return " · ".join(parts)
+
+
+def _extract_exif_caption(data: bytes, ext: str) -> str:
+    """Best-effort camera EXIF caption via Pillow (JPEG) or exifread (RAW)."""
+    # 1. Try Pillow for JPEG
+    if ext in JPEG_EXTENSIONS:
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                exif = img.getexif()
+                if exif:
+                    model = str(exif.get(272, "") or "").strip()
+                    sub = exif.get_ifd(0x8769) if hasattr(exif, "get_ifd") else {}
+                    focal_raw = sub.get(37386)
+                    fnum_raw = sub.get(33437)
+                    exp_raw = sub.get(33434)
+                    iso_raw = sub.get(34855)
+                    focal = float(focal_raw) if focal_raw else None
+                    ap = float(fnum_raw) if fnum_raw else None
+                    sh = ""
+                    if exp_raw:
+                        ev = float(exp_raw)
+                        sh = f"1/{int(round(1.0 / ev))}s" if 0 < ev < 0.5 else f"{ev:.1f}s"
+                    iso = str(iso_raw[0] if isinstance(iso_raw, (list, tuple)) else iso_raw) if iso_raw else ""
+                    cap = _format_exif_caption(model, focal, ap, sh, iso)
+                    if cap:
+                        return cap
+        except Exception:
+            pass
+
+    # 2. Try exifread for RAW / TIFF / fallback
+    try:
+        import exifread
+
+        tags = exifread.process_file(io.BytesIO(data), details=False)
+        model = str(tags.get("Image Model", "") or "").strip()
+        focal = None
+        if "EXIF FocalLength" in tags:
+            v = tags["EXIF FocalLength"].values[0]
+            focal = float(v.num) / float(v.den) if getattr(v, "den", 0) else float(v)
+        ap = None
+        if "EXIF FNumber" in tags:
+            v = tags["EXIF FNumber"].values[0]
+            ap = float(v.num) / float(v.den) if getattr(v, "den", 0) else float(v)
+        sh = ""
+        if "EXIF ExposureTime" in tags:
+            v = tags["EXIF ExposureTime"].values[0]
+            ev = float(v.num) / float(v.den) if getattr(v, "den", 0) else float(v)
+            sh = f"1/{int(round(1.0 / ev))}s" if 0 < ev < 0.5 else f"{ev:.1f}s"
+        iso = str(tags.get("EXIF ISOSpeedRatings", "") or "").strip()
+        return _format_exif_caption(model, focal, ap, sh, iso)
+    except Exception:
+        return ""
+
+
 @dataclass
 class CachedImage:
     """Active full-resolution 16-bit image, linear preview base, and original JPEG."""
@@ -174,6 +249,7 @@ class CachedImage:
     color_space: str
     memory_mb: float
     decode_ms: int
+    exif_caption: str = ""
 
     def to_metadata(self) -> dict:
         return {
@@ -188,6 +264,7 @@ class CachedImage:
             "color_space": self.color_space,
             "memory_mb": round(self.memory_mb, 1),
             "decode_ms": self.decode_ms,
+            "exif_caption": self.exif_caption,
             "preview_url": f"/api/preview/{self.image_id}",
             "original_preview_url": f"/api/preview/{self.image_id}",
         }
@@ -389,6 +466,7 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
 
     preview_base = _build_preview_base_f32(linear16, MAX_PREVIEW_EDGE)
     preview_bytes = _encode_original_preview(preview_base)
+    exif_caption = _extract_exif_caption(data, ext)
     elapsed_ms = int(round((time.perf_counter() - start) * 1000))
 
     height, width = linear16.shape[:2]
@@ -410,6 +488,7 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
         color_space="linear-sRGB",
         memory_mb=memory_mb,
         decode_ms=elapsed_ms,
+        exif_caption=exif_caption,
     )
     masks.clear_all()
     overlays.clear_all()
@@ -467,8 +546,9 @@ def render_preview(
     mask_layers: Iterable[dict[str, Any]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
     double_exposure_layers: Iterable[dict[str, Any]] = (),
+    extra_layers: dict[str, Any] | None = None,
 ) -> tuple[bytes, int, int, int]:
-    """Apply global edits, heal, masks, double exposures, and film/grain."""
+    """Apply full pro pipeline to 1200px preview base."""
     edits_list = list(edits)
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     resolved_de = _resolve_double_exposure_layers(
@@ -482,6 +562,8 @@ def render_preview(
         resolved_masks,
         heal_layers=heal_layers,
         double_exposure_layers=resolved_de,
+        extra_layers=extra_layers,
+        exif_caption=cached.exif_caption or f"{cached.width}×{cached.height} · {cached.format}",
     )
     if has_geometry_edits(edits_list):
         edited = _downsample_linear_f32(edited, MAX_PREVIEW_EDGE)
@@ -502,18 +584,23 @@ def render_ai_preview_jpegs(
     quality: int = 75,
     heal_layers: Iterable[dict[str, Any]] = (),
     double_exposure_layers: Iterable[dict[str, Any]] = (),
+    extra_layers: dict[str, Any] | None = None,
 ) -> tuple[bytes, Optional[bytes]]:
     """Render clean <=1024px preview and optional red-overlay mask preview for Gemini."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     resolved_de = _resolve_double_exposure_layers(
         cached.image_id, double_exposure_layers, full_res=False
     )
+    # Exclude frames from AI analysis so borders don't bias exposure/WB readings.
+    ai_extra = dict(extra_layers or {})
+    ai_extra.pop("frames", None)
     edited = apply_full_pipeline(
         cached.preview_base,
         list(edits),
         resolved_masks,
         heal_layers=heal_layers,
         double_exposure_layers=resolved_de,
+        extra_layers=ai_extra,
     )
     compact = _downsample_linear_f32(edited, max_edge)
     clean_jpeg = encode_preview_jpeg(compact, quality=quality)
@@ -535,8 +622,9 @@ def export_full_resolution(
     mask_layers: Iterable[dict[str, Any]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
     double_exposure_layers: Iterable[dict[str, Any]] = (),
+    extra_layers: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, str, int, int, int]:
-    """Apply full stack (including double exposures & film grain) at full resolution."""
+    """Apply full stack (incl. curves/hsl/grade/selective/perspective/frames) at full res."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     resolved_de = _resolve_double_exposure_layers(
         cached.image_id, double_exposure_layers, full_res=True
@@ -549,6 +637,8 @@ def export_full_resolution(
         resolved_masks,
         heal_layers=heal_layers,
         double_exposure_layers=resolved_de,
+        extra_layers=extra_layers,
+        exif_caption=cached.exif_caption or f"{cached.width}×{cached.height} · {cached.format}",
     )
     del full_f32
     del resolved_de

@@ -118,9 +118,10 @@ class ToolSpec:
 
     key: str
     label: str
-    category: str  # "light" | "color" | "detail" | "crop"
-    order: int
+    category: str  # "light" | "color" | "detail" | "film" | "crop" | "heal" | "blend"
+    order: int | float
     apply: Callable[[np.ndarray, Any], np.ndarray]
+    group: str = "refine"  # "refine" | "fix" | "style"
     min_val: float | None = None
     max_val: float | None = None
     step: float | None = None
@@ -153,6 +154,7 @@ class ToolSpec:
             "key": self.key,
             "label": self.label,
             "category": self.category,
+            "group": self.group,
             "order": self.order,
             "min": self.min_val,
             "max": self.max_val,

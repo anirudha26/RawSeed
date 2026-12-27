@@ -17,11 +17,18 @@ from backend.tools import (
     TOOL_REGISTRY,
 )
 from backend.tools.base import linear_to_srgb
+from backend.tools.color_grade import apply_color_grade
+from backend.tools.curves import apply_curves
 from backend.tools.denoise_luma import apply_denoise_combined
 from backend.tools.double_exposure import blend_overlay_image
+from backend.tools.frames import apply_frame
 from backend.tools.grain import apply_film_grain
 from backend.tools.heal import inpaint_strokes
+from backend.tools.hsl import apply_hsl
+from backend.tools.perspective import apply_perspective
+from backend.tools.selective import apply_selective_pins
 from backend.tools.straighten import inscribed_crop_size
+from backend.tools.tonal_mid import apply_tonal_contrast_combined
 
 _PREVIEW_JPEG_QUALITY = 88
 _EXPORT_JPEG_QUALITY = 95
@@ -29,6 +36,10 @@ _EXPORT_JPEG_QUALITY = 95
 EDIT_TYPES = frozenset(TOOL_REGISTRY.keys())
 MASKABLE_EDIT_TYPES = MASKABLE_KEYS
 _DENOISE_KEYS = frozenset({"denoise_luma", "denoise_color"})
+_TONAL_KEYS = frozenset({"tonal_low", "tonal_mid", "tonal_high"})
+_COMPLEX_KEYS = frozenset(
+    {"curves", "hsl", "color_grade", "selective", "perspective", "frames", "heal", "double_exposure"}
+)
 
 
 def _normalize_active_params(edits: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -39,7 +50,7 @@ def _normalize_active_params(edits: Iterable[dict[str, Any]]) -> dict[str, Any]:
             continue
         key = step.get("type")
         spec = TOOL_REGISTRY.get(key)
-        if spec is None or key == "heal":
+        if spec is None or key in _COMPLEX_KEYS:
             continue
         values[key] = spec.extract_and_clamp(step.get("params") or {})
     return values
@@ -87,10 +98,12 @@ def _run_tools_list(
     active_tools: list[tuple[Any, Any]],
     grain_size: float = 25.0,
 ) -> np.ndarray:
-    """Execute tool plugins with single-pass denoise & grain_size coupling."""
+    """Execute tool plugins with single-pass denoise, tonal contrast, and grain_size."""
     denoise_done = False
+    tonal_done = False
     params_map = {t.key: v for t, v in active_tools}
     has_both_denoise = "denoise_luma" in params_map and "denoise_color" in params_map
+    tonal_count = sum(1 for k in _TONAL_KEYS if k in params_map)
 
     for tool, value in active_tools:
         if has_both_denoise and tool.key in _DENOISE_KEYS:
@@ -101,6 +114,16 @@ def _run_tools_list(
                     color_strength=float(params_map["denoise_color"]),
                 )
                 denoise_done = True
+            continue
+        if tonal_count > 1 and tool.key in _TONAL_KEYS:
+            if not tonal_done:
+                out = apply_tonal_contrast_combined(
+                    out,
+                    low=float(params_map.get("tonal_low", 0.0)),
+                    mid=float(params_map.get("tonal_mid", 0.0)),
+                    high=float(params_map.get("tonal_high", 0.0)),
+                )
+                tonal_done = True
             continue
         if tool.key == "grain":
             out = apply_film_grain(out, amount=float(value), size=grain_size)
@@ -225,34 +248,54 @@ def apply_full_pipeline(
     mask_layers: Iterable[tuple[np.ndarray, Iterable[dict[str, Any]], float]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
     double_exposure_layers: Iterable[tuple[np.ndarray, dict[str, Any]]] = (),
+    extra_layers: dict[str, Any] | None = None,
+    exif_caption: str = "",
 ) -> np.ndarray:
-    """Run global + heal, brush masks, double exposures, then film preset/vignette/grain."""
+    """Run global + perspective + heal, curves/hsl/grade/selective, masks, double exp, film, frames."""
     edits_list = list(global_edits)
     de_list = list(double_exposure_layers)
+    extra = extra_layers or {}
 
-    if not de_list:
-        out = apply_edit_stack(linear_rgb, edits_list, heal_layers=heal_layers)
-        for mask_u8, layer_edits, feather in mask_layers:
-            out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
-        return out
+    perspective_cfg = extra.get("perspective")
+    curves_cfg = extra.get("curves")
+    hsl_cfg = extra.get("hsl")
+    color_grade_cfg = extra.get("color_grade")
+    selective_pins = extra.get("selective") or []
+    frame_cfg = extra.get("frames")
 
-    # Split at double_exposure order so film preset, vignette & grain unify both exposures.
-    split_order = TOOL_REGISTRY["double_exposure"].order
-    pre_edits = [
-        s
-        for s in edits_list
-        if s.get("type") in TOOL_REGISTRY and TOOL_REGISTRY[s["type"]].order < split_order
-    ]
-    post_edits = [
-        s
-        for s in edits_list
-        if s.get("type") in TOOL_REGISTRY and TOOL_REGISTRY[s["type"]].order >= split_order
-    ]
+    def _split(lo: float, hi: float) -> list[dict[str, Any]]:
+        return [
+            s
+            for s in edits_list
+            if s.get("type") in TOOL_REGISTRY
+            and lo <= TOOL_REGISTRY[s["type"]].order < hi
+        ]
 
-    out = apply_edit_stack(linear_rgb, pre_edits, heal_layers=heal_layers)
+    # Stage 1: WB, exposure, rotate, flip, straighten
+    out = apply_edit_stack(linear_rgb, _split(-1000.0, 32.0))
+    # Stage 2: Perspective homography keystone correction
+    if perspective_cfg:
+        out = apply_perspective(out, perspective_cfg)
+    # Stage 3: Crop + Heal strokes + pre-curve tone/dehaze/denoise/clarity/structure/sharpness
+    out = apply_edit_stack(out, _split(32.0, 59.0), heal_layers=heal_layers)
+    # Stage 4: Curves (monotone cubic 4096 LUT)
+    if curves_cfg:
+        out = apply_curves(out, curves_cfg)
+    # Stage 5: Vibrance, Saturation, HSL
+    out = apply_edit_stack(out, _split(59.0, 62.0))
+    if hsl_cfg:
+        out = apply_hsl(out, hsl_cfg)
+    # Stage 6: Colour Grade (3-way) + B&W
+    if color_grade_cfg:
+        out = apply_color_grade(out, color_grade_cfg)
+    out = apply_edit_stack(out, _split(62.0, 67.0))
+    # Stage 7: Selective Tap-Point (CIE Lab + radial U-Point pins)
+    if selective_pins:
+        out = apply_selective_pins(out, selective_pins)
+    # Stage 8: Brush Masks (OpenCV feathered alpha blend)
     for mask_u8, layer_edits, feather in mask_layers:
         out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
-
+    # Stage 9: Double Exposure layers (unified under Film Preset, Vignette & Grain)
     for ov_lin, cfg in de_list:
         out = blend_overlay_image(
             out,
@@ -264,8 +307,11 @@ def apply_full_pipeline(
             offset_x=float(cfg.get("offset_x", 0.0)),
             offset_y=float(cfg.get("offset_y", 0.0)),
         )
-
-    out = apply_edit_stack(out, post_edits)
+    # Stage 10: Film Preset, Vignette, Organic Film Grain
+    out = apply_edit_stack(out, _split(67.0, 95.0))
+    # Stage 11: Gallery Frames + optional EXIF caption (always last)
+    if frame_cfg:
+        out = apply_frame(out, frame_cfg, exif_caption=exif_caption)
     return out
 
 

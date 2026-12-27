@@ -122,6 +122,7 @@ TOOL = ToolSpec(
     key="heal",
     label="Heal",
     category="heal",
+    group="fix",
     order=38,
     is_scalar=False,
     maskable=False,

@@ -31,6 +31,7 @@ TOOL = ToolSpec(
     key="flip",
     label="Flip",
     category="crop",
+    group="fix",
     order=26,
     is_scalar=False,
     maskable=False,

@@ -7,6 +7,7 @@ charset-normalizer==3.5.3
 click==8.5.1
 cryptography==51.0.1
 distro==1.9.0
+ExifRead==3.5.1
 fastapi==0.169.0
 google-auth==2.63.7
 google-genai==3.12.0

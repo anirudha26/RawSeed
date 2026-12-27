@@ -27,6 +27,7 @@ TOOL = ToolSpec(
     key="rotate",
     label="Rotate 90°",
     category="crop",
+    group="fix",
     order=25,
     min_val=0.0,
     max_val=270.0,

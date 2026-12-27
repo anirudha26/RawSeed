@@ -16,6 +16,7 @@ TOOL = ToolSpec(
     key="grain_size",
     label="Grain Size",
     category="film",
+    group="style",
     order=73,
     min_val=1.0,
     max_val=100.0,
