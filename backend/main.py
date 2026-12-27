@@ -11,6 +11,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from backend.ai_assistant import (
+    MODEL_NAME as AI_MODEL_NAME,
+    AiNotConfiguredError,
+    AiRequestError,
+    get_api_key,
+    suggest_edits,
+)
 from backend.image_engine import (
     ImageDecodeError,
     UnsupportedFormatError,
@@ -18,6 +25,7 @@ from backend.image_engine import (
     decode_and_cache,
     export_full_resolution,
     get_libraw_version,
+    render_ai_preview_jpeg,
     render_preview,
     validate_extension,
 )
@@ -61,16 +69,25 @@ class ExportRequest(BaseModel):
     format: Literal["jpeg", "tiff"] = "jpeg"
 
 
-app = FastAPI(title="RawSeed", version="0.2.0")
+class AiEditRequest(BaseModel):
+    image_id: str = Field(..., min_length=1, max_length=128)
+    prompt: str = Field(..., min_length=1, max_length=600)
+    edits: list[EditStep] = Field(default_factory=list)
+    current_values: dict[str, float] = Field(default_factory=dict)
+
+
+app = FastAPI(title="RawSeed", version="0.3.0")
 
 
 @app.get("/api/health")
 def health() -> dict:
-    """Service health check and LibRaw version info."""
+    """Service health check, LibRaw version, and AI configuration status."""
     return {
         "status": "ok",
         "libraw_version": get_libraw_version(),
         "has_image": cache.has_image(),
+        "ai_configured": bool(get_api_key()),
+        "ai_model": AI_MODEL_NAME,
     }
 
 
@@ -182,6 +199,33 @@ async def export_image(req: ExportRequest) -> Response:
             "X-Output-Height": str(out_h),
         },
     )
+
+
+@app.post("/api/ai-edit")
+async def ai_edit(req: AiEditRequest) -> dict:
+    """Translate a plain-English edit request into structured slider changes via Gemini."""
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Please enter an edit instruction.")
+
+    cached = cache.get(req.image_id)
+    if cached is None:
+        raise HTTPException(status_code=404, detail="Image not found or replaced.")
+
+    edits_payload = [step.model_dump() for step in req.edits]
+    try:
+        preview_jpeg = await run_in_threadpool(
+            render_ai_preview_jpeg, cached, edits_payload
+        )
+        result = await run_in_threadpool(
+            suggest_edits, prompt, preview_jpeg, req.current_values
+        )
+    except AiNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AiRequestError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return result
 
 
 # Mount static frontend last so /api/* routes always take precedence.

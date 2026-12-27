@@ -180,6 +180,35 @@
           <span class="cat-dot" hidden></span>
         </button>
       </nav>
+
+      <!-- AI Response Strip -->
+      <div id="ai-response-strip" class="ai-response-strip" hidden aria-live="polite">
+        <div class="ai-response-top">
+          <span class="ai-tag">AI</span>
+          <span id="ai-explanation" class="ai-explanation"></span>
+          <button id="ai-response-dismiss" class="ai-dismiss" type="button" aria-label="Dismiss">&times;</button>
+        </div>
+        <div id="ai-pills" class="ai-pills"></div>
+      </div>
+
+      <!-- Plain-English AI Chat Bar -->
+      <form id="ai-chat-form" class="ai-chat-bar" autocomplete="off">
+        <input
+          id="ai-chat-input"
+          class="ai-chat-input"
+          type="text"
+          maxlength="600"
+          enterkeyhint="send"
+          placeholder="Ask for an edit… e.g. recover sky, warmer"
+          aria-label="Describe an edit in plain English"
+        />
+        <button id="ai-send-btn" class="ai-send-btn" type="submit" aria-label="Apply edit">
+          <svg id="ai-send-icon" class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 19V5m0 0-6 6m6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span id="ai-send-spinner" class="spinner tiny" hidden></span>
+        </button>
+      </form>
     </section>
   </div>
 

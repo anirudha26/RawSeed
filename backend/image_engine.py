@@ -266,6 +266,18 @@ def render_preview(
     return jpeg_bytes, out_w, out_h, elapsed_ms
 
 
+def render_ai_preview_jpeg(
+    cached: CachedImage,
+    edits: Iterable[dict[str, Any]],
+    max_edge: int = 1024,
+    quality: int = 75,
+) -> bytes:
+    """Render a compact <=1024px JPEG of the current edited state for Gemini."""
+    edited = apply_edit_stack(cached.preview_base, list(edits))
+    compact = _downsample_linear_f32(edited, max_edge)
+    return encode_preview_jpeg(compact, quality=quality)
+
+
 def export_full_resolution(
     cached: CachedImage, edits: Iterable[dict[str, Any]], fmt: str
 ) -> tuple[bytes, str, str, int, int, int]:

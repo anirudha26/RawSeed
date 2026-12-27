@@ -7,6 +7,23 @@
     crop: ["straighten", "crop"],
   };
 
+  const SCALAR_TOOLS = [
+    "exposure",
+    "contrast",
+    "highlights",
+    "shadows",
+    "whites",
+    "blacks",
+    "temperature",
+    "tint",
+    "vibrance",
+    "saturation",
+    "ambiance",
+    "clarity",
+    "vignette",
+    "straighten",
+  ];
+
   const TOOLS = {
     exposure:    { label: "Exposure",    cat: "light",  min: -4,   max: 4,   step: 0.05, fmt: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV` },
     contrast:    { label: "Contrast",    cat: "light",  min: -100, max: 100, step: 1,    fmt: (v) => `${v > 0 ? "+" : ""}${Math.round(v)}` },
@@ -71,6 +88,16 @@
   const cropBox = document.getElementById("crop-box");
   const catTabs = Array.from(document.querySelectorAll(".cat-tab"));
 
+  const aiResponseStrip = document.getElementById("ai-response-strip");
+  const aiExplanation = document.getElementById("ai-explanation");
+  const aiResponseDismiss = document.getElementById("ai-response-dismiss");
+  const aiPills = document.getElementById("ai-pills");
+  const aiChatForm = document.getElementById("ai-chat-form");
+  const aiChatInput = document.getElementById("ai-chat-input");
+  const aiSendBtn = document.getElementById("ai-send-btn");
+  const aiSendIcon = document.getElementById("ai-send-icon");
+  const aiSendSpinner = document.getElementById("ai-send-spinner");
+
   const editsBackdrop = document.getElementById("edits-backdrop");
   const editsCloseBtn = document.getElementById("edits-close-btn");
   const editsList = document.getElementById("edits-list");
@@ -91,9 +118,12 @@
   let renderedBlobUrl = null;
   let isUploading = false;
   let isExporting = false;
+  let isAiBusy = false;
   let isComparing = false;
 
-  // Ordered non-destructive edit steps: [{ id, type, enabled, params }]
+  // Ordered non-destructive edit steps:
+  //   manual: { id, type: <toolKey>, enabled, params }
+  //   AI:     { id, type: "ai", enabled, prompt, explanation, changes: [{ slider, label, value, formatted }] }
   let editStack = [];
   let activeCategory = "light";
   let activeTool = "exposure";
@@ -122,6 +152,38 @@
     if (label) loadingText.textContent = label;
   }
 
+  function setAiBusy(active) {
+    isAiBusy = active;
+    aiChatInput.disabled = active;
+    aiSendBtn.disabled = active;
+    aiSendIcon.hidden = active;
+    aiSendSpinner.hidden = !active;
+  }
+
+  function hideAiResponse() {
+    aiResponseStrip.hidden = true;
+    aiExplanation.textContent = "";
+    aiPills.innerHTML = "";
+  }
+
+  function showAiResponse(explanation, changes) {
+    aiExplanation.textContent = explanation;
+    aiExplanation.title = explanation;
+    aiPills.innerHTML = "";
+    (changes || []).forEach((chg) => {
+      const spec = TOOLS[chg.slider];
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = "ai-pill";
+      pill.textContent = `${chg.label || spec?.label || chg.slider} ${chg.formatted || spec?.fmt(chg.value) || chg.value}`;
+      pill.addEventListener("click", () => {
+        if (spec) selectCategory(spec.cat, chg.slider);
+      });
+      aiPills.appendChild(pill);
+    });
+    aiResponseStrip.hidden = false;
+  }
+
   function revokeUrl(url) {
     if (url) URL.revokeObjectURL(url);
   }
@@ -135,57 +197,120 @@
     );
   }
 
-  function findStep(type) {
-    return editStack.find((s) => s.type === type) || null;
-  }
-
-  function upsertStep(type, params) {
-    const existing = findStep(type);
-    if (existing) {
-      existing.params = params;
-      existing.enabled = true;
-    } else {
-      editStack.push({ id: `${type}-${Date.now()}`, type, enabled: true, params });
+  function findManualStep(type) {
+    for (let i = editStack.length - 1; i >= 0; i -= 1) {
+      if (editStack[i].type === type) return editStack[i];
     }
+    return null;
   }
 
-  function removeStep(type) {
+  function lastAiIndexForSlider(slider) {
+    for (let i = editStack.length - 1; i >= 0; i -= 1) {
+      const s = editStack[i];
+      if (s.type === "ai" && s.changes.some((c) => c.slider === slider)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function getEffectiveScalar(slider) {
+    let val = 0;
+    for (const step of editStack) {
+      if (!step.enabled) continue;
+      if (step.type === "ai") {
+        const hit = step.changes.find((c) => c.slider === slider);
+        if (hit) val = Number(hit.value);
+      } else if (step.type === slider) {
+        val = Number(step.params.value || 0);
+      }
+    }
+    return val;
+  }
+
+  function getAllEffectiveValues() {
+    const values = {};
+    SCALAR_TOOLS.forEach((key) => {
+      values[key] = getEffectiveScalar(key);
+    });
+    return values;
+  }
+
+  function upsertManualStep(type, params) {
+    const lastAiIdx = lastAiIndexForSlider(type);
+    const existingIdx = editStack.findIndex((s) => s.type === type);
+
+    if (existingIdx !== -1 && existingIdx > lastAiIdx) {
+      editStack[existingIdx].params = params;
+      editStack[existingIdx].enabled = true;
+      return;
+    }
+
+    // Move or append manual override after any AI step that touched this slider.
+    if (existingIdx !== -1) editStack.splice(existingIdx, 1);
+    editStack.push({ id: `${type}-${Date.now()}`, type, enabled: true, params });
+  }
+
+  function removeStepByType(type) {
     editStack = editStack.filter((s) => s.type !== type);
   }
 
-  function getScalarValue(type) {
-    const step = findStep(type);
-    return step ? Number(step.params.value || 0) : 0;
+  function removeStepById(id) {
+    editStack = editStack.filter((s) => s.id !== id);
   }
 
   function getSerializedEdits({ includeCrop = true } = {}) {
-    return editStack
-      .filter((s) => includeCrop || s.type !== "crop")
-      .map((s) => ({
-        id: s.id,
-        type: s.type,
-        enabled: s.enabled,
-        params:
-          s.type === "crop"
-            ? { x: s.params.x, y: s.params.y, w: s.params.w, h: s.params.h }
-            : { value: Number(s.params.value || 0) },
-      }));
+    const flattened = [];
+    for (const step of editStack) {
+      if (!step.enabled) continue;
+      if (step.type === "ai") {
+        step.changes.forEach((chg, idx) => {
+          flattened.push({
+            id: `${step.id}-${idx}`,
+            type: chg.slider,
+            enabled: true,
+            params: { value: Number(chg.value) },
+          });
+        });
+      } else if (step.type === "crop") {
+        if (!includeCrop) continue;
+        flattened.push({
+          id: step.id,
+          type: "crop",
+          enabled: true,
+          params: {
+            x: step.params.x,
+            y: step.params.y,
+            w: step.params.w,
+            h: step.params.h,
+          },
+        });
+      } else {
+        flattened.push({
+          id: step.id,
+          type: step.type,
+          enabled: true,
+          params: { value: Number(step.params.value || 0) },
+        });
+      }
+    }
+    return flattened;
   }
 
   function computePostGeometryDims() {
     if (!imageMeta) return { w: 0, h: 0 };
     let w = imageMeta.width;
     let h = imageMeta.height;
-    const strStep = findStep("straighten");
-    if (strStep && strStep.enabled && Math.abs(strStep.params.value) >= 0.05) {
-      const rad = (Math.abs(strStep.params.value) * Math.PI) / 180;
+    const strVal = getEffectiveScalar("straighten");
+    if (Math.abs(strVal) >= 0.05) {
+      const rad = (Math.abs(strVal) * Math.PI) / 180;
       const cosA = Math.cos(rad);
       const sinA = Math.sin(rad);
       const scale = Math.min(w / (w * cosA + h * sinA), h / (w * sinA + h * cosA));
       w = Math.max(1, Math.min(w, Math.floor(w * scale) - 2));
       h = Math.max(1, Math.min(h, Math.floor(h * scale) - 2));
     }
-    const cropStep = findStep("crop");
+    const cropStep = findManualStep("crop");
     if (cropStep && cropStep.enabled && !isDefaultCrop(cropStep.params)) {
       const { x, y, w: cw, h: ch } = cropStep.params;
       const x0 = Math.round(x * w);
@@ -243,29 +368,37 @@
     metaStrip.hidden = false;
   }
 
+  function isToolModified(toolKey) {
+    if (toolKey === "crop") {
+      const c = findManualStep("crop");
+      return Boolean(c && c.enabled && !isDefaultCrop(c.params));
+    }
+    const val = getEffectiveScalar(toolKey);
+    const eps = toolKey === "exposure" ? 1e-3 : 0.05;
+    return Math.abs(val) >= eps;
+  }
+
   function updateIndicators() {
-    const count = editStack.filter((s) => s.enabled).length;
+    const activeSteps = editStack.filter((s) => s.enabled).length;
     editsBadge.textContent = String(editStack.length);
     editsBadge.hidden = editStack.length === 0;
     resetAllBtn.disabled = editStack.length === 0;
+    editsBtn.title = `View Edits (${activeSteps} active)`;
 
     catTabs.forEach((tab) => {
       const cat = tab.dataset.cat;
-      const hasAny = editStack.some((s) => s.enabled && TOOLS[s.type]?.cat === cat);
+      const hasAny = CATEGORIES[cat].some((toolKey) => isToolModified(toolKey));
       tab.querySelector(".cat-dot").hidden = !hasAny;
     });
 
     if (activeCategory !== "crop") {
       toolStrip.querySelectorAll(".tool-chip").forEach((chip) => {
-        const step = findStep(chip.dataset.tool);
-        chip.classList.toggle("modified", Boolean(step && step.enabled));
+        chip.classList.toggle("modified", isToolModified(chip.dataset.tool));
       });
     }
 
     updateMetaStrip();
     if (!editsBackdrop.hidden) renderEditsList();
-    // Reflect active count gently in button title
-    editsBtn.title = `View Edits (${count} active)`;
   }
 
   // ---- Render Engine (throttled + AbortController) ----
@@ -284,7 +417,7 @@
     const includeCrop = activeCategory !== "crop";
     const edits = getSerializedEdits({ includeCrop });
 
-    if (edits.filter((e) => e.enabled).length === 0) {
+    if (edits.length === 0) {
       if (renderAbort) renderAbort.abort();
       renderIndicator.hidden = true;
       revokeUrl(renderedBlobUrl);
@@ -350,8 +483,7 @@
       btn.dataset.tool = toolKey;
       btn.textContent = TOOLS[toolKey].label;
       if (toolKey === activeTool) btn.classList.add("active");
-      const step = findStep(toolKey);
-      if (step && step.enabled) btn.classList.add("modified");
+      if (isToolModified(toolKey)) btn.classList.add("modified");
       btn.addEventListener("click", () => selectTool(toolKey));
       toolStrip.appendChild(btn);
     });
@@ -360,7 +492,7 @@
   function syncActiveSlider() {
     const spec = TOOLS[activeTool];
     if (!spec || activeCategory === "crop") return;
-    const val = getScalarValue(activeTool);
+    const val = getEffectiveScalar(activeTool);
     sliderLabel.textContent = spec.label;
     activeSlider.min = String(spec.min);
     activeSlider.max = String(spec.max);
@@ -374,11 +506,11 @@
   }
 
   function syncCropControls() {
-    const strVal = getScalarValue("straighten");
+    const strVal = getEffectiveScalar("straighten");
     straightenSlider.value = String(strVal);
     straightenValue.textContent = TOOLS.straighten.fmt(strVal);
 
-    const cropStep = findStep("crop");
+    const cropStep = findManualStep("crop");
     draftCrop = cropStep ? { ...cropStep.params } : { ...DEFAULT_CROP };
     selectedAspect = cropStep?.params?.aspect || "original";
     aspectChips.forEach((chip) => {
@@ -424,10 +556,12 @@
 
   function commitScalarEdit(type, val, immediate = false) {
     const eps = type === "exposure" ? 1e-3 : 0.05;
-    if (Math.abs(val) < eps) {
-      removeStep(type);
+    const hasAiForTool = lastAiIndexForSlider(type) !== -1;
+
+    if (Math.abs(val) < eps && !hasAiForTool) {
+      removeStepByType(type);
     } else {
-      upsertStep(type, { value: val });
+      upsertManualStep(type, { value: val });
     }
     updateIndicators();
     scheduleRender(immediate);
@@ -439,60 +573,149 @@
     if (editStack.length === 0) {
       const empty = document.createElement("div");
       empty.className = "edits-empty";
-      empty.textContent = "No edits yet — adjust a slider below to begin.";
+      empty.textContent = "No edits yet — adjust a slider or use the chat bar below.";
       editsList.appendChild(empty);
       return;
     }
 
     editStack.forEach((step) => {
-      const spec = TOOLS[step.type];
+      const isAi = step.type === "ai";
       const row = document.createElement("div");
-      row.className = "edit-row";
-      if (!step.enabled) row.classList.add("disabled");
+      row.className = `edit-row${isAi ? " ai-row" : ""}${step.enabled ? "" : " disabled"}`;
 
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = `toggle-switch${step.enabled ? " on" : ""}`;
-      toggle.setAttribute("aria-label", `Toggle ${spec.label}`);
+      toggle.setAttribute("aria-label", isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`);
       toggle.setAttribute("aria-pressed", String(step.enabled));
       toggle.addEventListener("click", () => {
         step.enabled = !step.enabled;
-        if (step.type === "crop" && activeCategory === "crop") syncCropControls();
+        syncActiveSlider();
+        if (activeCategory === "crop") syncCropControls();
         updateIndicators();
         scheduleRender(true);
       });
 
-      const main = document.createElement("button");
-      main.type = "button";
-      main.className = "edit-row-main";
-      const name = document.createElement("span");
-      name.className = "edit-row-name";
-      name.textContent = spec.label;
-      const val = document.createElement("span");
-      val.className = "edit-row-val";
-      val.textContent = spec.fmt(Number(step.params.value || 0), step.params);
-      main.append(name, val);
-      main.addEventListener("click", () => {
-        editsBackdrop.hidden = true;
-        selectCategory(spec.cat, step.type);
-      });
+      if (isAi) {
+        const body = document.createElement("div");
+        body.className = "edit-row-ai-body";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "edit-row-ai-title";
+        const tag = document.createElement("span");
+        tag.className = "ai-tag";
+        tag.textContent = "AI";
+        const promptEl = document.createElement("span");
+        promptEl.className = "edit-row-ai-prompt";
+        promptEl.textContent = step.prompt;
+        promptEl.title = step.prompt;
+        titleRow.append(tag, promptEl);
+
+        const expl = document.createElement("div");
+        expl.className = "edit-row-ai-expl";
+        expl.textContent = step.explanation;
+
+        const pills = document.createElement("div");
+        pills.className = "ai-pills";
+        step.changes.forEach((chg) => {
+          const pill = document.createElement("span");
+          pill.className = "ai-pill static";
+          pill.textContent = `${chg.label} ${chg.formatted}`;
+          pills.appendChild(pill);
+        });
+
+        body.append(titleRow, expl, pills);
+        row.append(toggle, body);
+      } else {
+        const spec = TOOLS[step.type];
+        const main = document.createElement("button");
+        main.type = "button";
+        main.className = "edit-row-main";
+        const name = document.createElement("span");
+        name.className = "edit-row-name";
+        name.textContent = spec.label;
+        const val = document.createElement("span");
+        val.className = "edit-row-val";
+        val.textContent = spec.fmt(Number(step.params.value || 0), step.params);
+        main.append(name, val);
+        main.addEventListener("click", () => {
+          editsBackdrop.hidden = true;
+          selectCategory(spec.cat, step.type);
+        });
+        row.append(toggle, main);
+      }
 
       const del = document.createElement("button");
       del.type = "button";
       del.className = "edit-row-del";
       del.innerHTML = "&times;";
-      del.setAttribute("aria-label", `Delete ${spec.label}`);
+      del.setAttribute("aria-label", isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`);
       del.addEventListener("click", () => {
-        removeStep(step.type);
-        if (activeTool === step.type) syncActiveSlider();
-        if (step.type === "straighten" || step.type === "crop") syncCropControls();
+        removeStepById(step.id);
+        syncActiveSlider();
+        if (activeCategory === "crop") syncCropControls();
         updateIndicators();
         scheduleRender(true);
       });
 
-      row.append(toggle, main, del);
+      row.appendChild(del);
       editsList.appendChild(row);
     });
+  }
+
+  // ---- Plain-English AI Chat Submission ----
+  async function submitAiPrompt(e) {
+    e.preventDefault();
+    if (!imageMeta || isAiBusy) return;
+    const prompt = aiChatInput.value.trim();
+    if (!prompt) return;
+
+    clearError();
+    setAiBusy(true);
+
+    try {
+      const resp = await fetch("/api/ai-edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_id: imageMeta.image_id,
+          prompt,
+          edits: getSerializedEdits({ includeCrop: true }),
+          current_values: getAllEffectiveValues(),
+        }),
+      });
+
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(payload.detail || `AI edit failed (HTTP ${resp.status}).`);
+      }
+
+      const changes = Array.isArray(payload.changes) ? payload.changes : [];
+      const explanation = payload.explanation || "Done.";
+
+      if (changes.length > 0) {
+        editStack.push({
+          id: `ai-${Date.now()}`,
+          type: "ai",
+          enabled: true,
+          prompt,
+          explanation,
+          changes,
+        });
+        syncActiveSlider();
+        if (activeCategory === "crop") syncCropControls();
+        updateIndicators();
+        scheduleRender(true);
+      }
+
+      showAiResponse(explanation, changes);
+      aiChatInput.value = "";
+      aiChatInput.blur();
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Could not apply AI edit.");
+    } finally {
+      setAiBusy(false);
+    }
   }
 
   // ---- Crop Drag Interaction ----
@@ -504,7 +727,7 @@
 
     if (ratioKey === "original") {
       draftCrop = { ...DEFAULT_CROP };
-      removeStep("crop");
+      removeStepByType("crop");
       updateCropBoxUI();
       updateIndicators();
       return;
@@ -534,7 +757,7 @@
       w,
       h,
     };
-    upsertStep("crop", { ...draftCrop, aspect: ratioKey });
+    upsertManualStep("crop", { ...draftCrop, aspect: ratioKey });
     updateCropBoxUI();
     updateIndicators();
   }
@@ -617,9 +840,9 @@
     if (!cropDrag) return;
     cropDrag = null;
     if (isDefaultCrop(draftCrop)) {
-      removeStep("crop");
+      removeStepByType("crop");
     } else {
-      upsertStep("crop", {
+      upsertManualStep("crop", {
         ...draftCrop,
         aspect: selectedAspect === "original" ? "free" : selectedAspect,
       });
@@ -661,6 +884,7 @@
   async function handleFile(file) {
     if (!file || isUploading) return;
     clearError();
+    hideAiResponse();
     setLoading(true, `Uploading & decoding ${file.name}…`);
 
     const formData = new FormData();
@@ -673,7 +897,6 @@
         throw new Error(payload.detail || `Upload failed (HTTP ${resp.status}).`);
       }
 
-      // Preload unedited original into Blob URL for instant hold-to-compare.
       const prevResp = await fetch(`${payload.original_preview_url}?t=${Date.now()}`);
       if (!prevResp.ok) throw new Error("Preview image failed to load.");
       const prevBlob = await prevResp.blob();
@@ -783,13 +1006,14 @@
   uploadBtn.addEventListener("click", openPicker);
   emptyState.addEventListener("click", openPicker);
   errorDismiss.addEventListener("click", clearError);
+  aiResponseDismiss.addEventListener("click", hideAiResponse);
+  aiChatForm.addEventListener("submit", submitAiPrompt);
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
     if (file) handleFile(file);
   });
 
-  // Slider events
   activeSlider.addEventListener("input", () => {
     const val = parseFloat(activeSlider.value);
     const spec = TOOLS[activeTool];
@@ -809,7 +1033,6 @@
     commitScalarEdit(activeTool, 0, true);
   });
 
-  // Straighten slider
   straightenSlider.addEventListener("input", () => {
     const val = parseFloat(straightenSlider.value);
     straightenValue.textContent = TOOLS.straighten.fmt(val);
@@ -826,14 +1049,13 @@
     commitScalarEdit("straighten", 0, true);
   });
 
-  // Aspect chips & crop actions
   aspectChips.forEach((chip) => {
     chip.addEventListener("click", () => applyAspectToBox(chip.dataset.aspect));
   });
 
   cropResetBtn.addEventListener("click", () => {
-    removeStep("crop");
-    removeStep("straighten");
+    removeStepByType("crop");
+    removeStepByType("straighten");
     syncCropControls();
     updateIndicators();
     scheduleRender(true);
@@ -843,12 +1065,10 @@
     selectCategory("light", "exposure");
   });
 
-  // Category tabs
   catTabs.forEach((tab) => {
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
   });
 
-  // View Edits sheet
   editsBtn.addEventListener("click", () => {
     renderEditsList();
     editsBackdrop.hidden = false;
@@ -860,13 +1080,13 @@
 
   resetAllBtn.addEventListener("click", () => {
     editStack = [];
+    hideAiResponse();
     syncActiveSlider();
     syncCropControls();
     updateIndicators();
     scheduleRender(true);
   });
 
-  // Export sheet
   exportBtn.addEventListener("click", openExportSheet);
   exportCloseBtn.addEventListener("click", () => { exportBackdrop.hidden = true; });
   exportBackdrop.addEventListener("click", (e) => {
@@ -875,10 +1095,8 @@
   exportJpegBtn.addEventListener("click", () => runExport("jpeg"));
   exportTiffBtn.addEventListener("click", () => runExport("tiff"));
 
-  // Responsive stage resize
   window.addEventListener("resize", syncStageSize);
 
-  // Desktop drag-and-drop upload
   let dragDepth = 0;
   viewer.addEventListener("dragenter", (e) => {
     e.preventDefault();
