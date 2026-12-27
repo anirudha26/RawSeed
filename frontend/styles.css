@@ -692,6 +692,23 @@ button {
   background: var(--accent);
 }
 
+.crop-transform-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.transform-btn {
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.transform-btn.active {
+  border-color: var(--accent);
+  background: rgba(59, 130, 246, 0.16);
+  color: #bfdbfe;
+}
+
 .crop-controls-row {
   display: flex;
   align-items: center;
@@ -732,6 +749,64 @@ button {
 
 .category-tabs.five-col {
   grid-template-columns: repeat(5, 1fr);
+}
+
+.category-tabs.six-col {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.category-tabs.six-col .cat-tab {
+  font-size: 0.76rem;
+  gap: 3px;
+  padding: 0 2px;
+}
+
+.slider-center-tick[hidden] {
+  display: none;
+}
+
+/* Healing Brush Canvas & Badges */
+.heal-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.6;
+  pointer-events: none;
+  touch-action: none;
+  z-index: 7;
+}
+
+.heal-canvas[hidden] {
+  display: none;
+}
+
+.heal-seg .seg-btn.active {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+}
+
+.heal-tag {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  color: #fcd34d;
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.edit-row.heal-row {
+  align-items: flex-start;
+  border-color: rgba(245, 158, 11, 0.35);
+  background: #1d1a13;
+}
+
+.mini-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .cat-tab {

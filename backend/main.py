@@ -68,16 +68,30 @@ class MaskUpdateRequest(BaseModel):
     mask_png_b64: str = Field(..., min_length=1)
 
 
+class HealStroke(BaseModel):
+    radius_norm: float = Field(0.03, ge=0.004, le=0.25)
+    points: list[tuple[float, float]] = Field(default_factory=list)
+
+
+class HealLayer(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    enabled: bool = True
+    method: Literal["telea", "ns"] = "telea"
+    strokes: list[HealStroke] = Field(default_factory=list)
+
+
 class RenderRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
+    heal_layers: list[HealLayer] = Field(default_factory=list)
 
 
 class ExportRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
+    heal_layers: list[HealLayer] = Field(default_factory=list)
     format: Literal["jpeg", "tiff"] = "jpeg"
 
 
@@ -86,6 +100,7 @@ class AiEditRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=600)
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
+    heal_layers: list[HealLayer] = Field(default_factory=list)
     current_values: dict[str, float] = Field(default_factory=dict)
     active_mask_id: str | None = None
     active_mask_feather: float = Field(0.0, ge=0.0, le=100.0)
@@ -95,10 +110,11 @@ class SuggestOptionsRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
+    heal_layers: list[HealLayer] = Field(default_factory=list)
     current_values: dict[str, float] = Field(default_factory=dict)
 
 
-app = FastAPI(title="RawSeed", version="0.5.0")
+app = FastAPI(title="RawSeed", version="0.6.0")
 
 
 @app.get("/api/health")
@@ -226,9 +242,10 @@ async def render_image(req: RenderRequest) -> Response:
 
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
+    heals_payload = [layer.model_dump() for layer in req.heal_layers]
     try:
         jpeg_bytes, out_w, out_h, render_ms = await run_in_threadpool(
-            render_preview, cached, edits_payload, masks_payload
+            render_preview, cached, edits_payload, masks_payload, heals_payload
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
@@ -254,9 +271,15 @@ async def export_image(req: ExportRequest) -> Response:
 
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
+    heals_payload = [layer.model_dump() for layer in req.heal_layers]
     try:
         data, media_type, out_name, out_w, out_h, export_ms = await run_in_threadpool(
-            export_full_resolution, cached, edits_payload, req.format, masks_payload
+            export_full_resolution,
+            cached,
+            edits_payload,
+            req.format,
+            masks_payload,
+            heals_payload,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}") from exc
@@ -297,6 +320,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
 
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
+    heals_payload = [layer.model_dump() for layer in req.heal_layers]
     try:
         clean_jpeg, overlay_jpeg = await run_in_threadpool(
             render_ai_preview_jpegs,
@@ -305,6 +329,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
             masks_payload,
             req.active_mask_id,
             req.active_mask_feather,
+            heal_layers=heals_payload,
         )
         result = await run_in_threadpool(
             suggest_edits,
@@ -331,9 +356,14 @@ async def suggest_options(req: SuggestOptionsRequest) -> dict:
 
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
+    heals_payload = [layer.model_dump() for layer in req.heal_layers]
     try:
         clean_jpeg, _ = await run_in_threadpool(
-            render_ai_preview_jpegs, cached, edits_payload, masks_payload
+            render_ai_preview_jpegs,
+            cached,
+            edits_payload,
+            masks_payload,
+            heal_layers=heals_payload,
         )
         result = await run_in_threadpool(
             suggest_enhancement_options, clean_jpeg, req.current_values

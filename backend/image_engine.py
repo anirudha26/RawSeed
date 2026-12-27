@@ -353,13 +353,16 @@ def render_preview(
     cached: CachedImage,
     edits: Iterable[dict[str, Any]],
     mask_layers: Iterable[dict[str, Any]] = (),
+    heal_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, int, int, int]:
-    """Apply global edits and mask layers to 1200px preview base."""
+    """Apply global edits, heal strokes, and mask layers to 1200px preview base."""
     edits_list = list(edits)
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     start = time.perf_counter()
 
-    edited = apply_full_pipeline(cached.preview_base, edits_list, resolved_masks)
+    edited = apply_full_pipeline(
+        cached.preview_base, edits_list, resolved_masks, heal_layers=heal_layers
+    )
     if has_geometry_edits(edits_list):
         edited = _downsample_linear_f32(edited, MAX_PREVIEW_EDGE)
 
@@ -377,10 +380,13 @@ def render_ai_preview_jpegs(
     active_mask_feather: float = 0.0,
     max_edge: int = 1024,
     quality: int = 75,
+    heal_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, Optional[bytes]]:
     """Render clean <=1024px preview and optional red-overlay mask preview for Gemini."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
-    edited = apply_full_pipeline(cached.preview_base, list(edits), resolved_masks)
+    edited = apply_full_pipeline(
+        cached.preview_base, list(edits), resolved_masks, heal_layers=heal_layers
+    )
     compact = _downsample_linear_f32(edited, max_edge)
     clean_jpeg = encode_preview_jpeg(compact, quality=quality)
 
@@ -399,12 +405,15 @@ def export_full_resolution(
     edits: Iterable[dict[str, Any]],
     fmt: str,
     mask_layers: Iterable[dict[str, Any]] = (),
+    heal_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, str, str, int, int, int]:
-    """Apply global edits and mask layers to full-resolution 16-bit array and encode."""
+    """Apply global edits, heal strokes, and mask layers to full-res 16-bit array."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     start = time.perf_counter()
     full_f32 = cached.full_image.astype(np.float32) / 65535.0
-    edited = apply_full_pipeline(full_f32, edits, resolved_masks)
+    edited = apply_full_pipeline(
+        full_f32, edits, resolved_masks, heal_layers=heal_layers
+    )
     del full_f32
 
     out_h, out_w = edited.shape[:2]

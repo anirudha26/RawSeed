@@ -1,11 +1,22 @@
 (() => {
   // ---- Central Tool Registry (loaded from GET /api/tools) ----
-  let CATEGORIES = { light: [], color: [], detail: [], crop: [], brush: ["brush"] };
+  let CATEGORIES = { light: [], color: [], detail: [], crop: [], brush: ["brush"], heal: ["heal"] };
   let SCALAR_TOOLS = [];
   let TOOLS = {};
   let registryReady = false;
 
   function makeFormatter(spec) {
+    if (spec.key === "rotate") {
+      return (_, p) => `${((Math.round(p?.value || 0) % 360) + 360) % 360}° CW`;
+    }
+    if (spec.key === "flip") {
+      return (_, p) => {
+        const parts = [];
+        if (p && p.h) parts.push("H");
+        if (p && p.v) parts.push("V");
+        return parts.length ? parts.join(" + ") : "None";
+      };
+    }
     if (!spec.is_scalar) {
       return (_, p) =>
         p && p.aspect ? p.aspect : `${Math.round((p?.w ?? 1) * 100)}×${Math.round((p?.h ?? 1) * 100)}%`;
@@ -31,7 +42,7 @@
       throw new Error(`Failed to load tool registry (HTTP ${resp.status}).`);
     }
     const data = await resp.json();
-    const cats = { brush: ["brush"] };
+    const cats = { brush: ["brush"], heal: ["heal"] };
     (data.categories || []).forEach((c) => {
       cats[c.key] = [];
     });
@@ -93,6 +104,8 @@
   const previewImg = document.getElementById("preview-img");
   const maskCanvas = document.getElementById("mask-canvas");
   const maskCtx = maskCanvas.getContext("2d");
+  const healCanvas = document.getElementById("heal-canvas");
+  const healCtx = healCanvas.getContext("2d");
   const brushCursor = document.getElementById("brush-cursor");
 
   const comparePill = document.getElementById("compare-pill");
@@ -107,16 +120,22 @@
   const sliderPanel = document.getElementById("slider-panel");
   const cropPanel = document.getElementById("crop-panel");
   const brushPanel = document.getElementById("brush-panel");
+  const healPanel = document.getElementById("heal-panel");
   const sliderLabelBtn = document.getElementById("slider-label-btn");
   const sliderLabel = document.getElementById("slider-label");
   const sliderResetHint = document.getElementById("slider-reset-hint");
   const sliderValue = document.getElementById("slider-value");
+  const sliderCenterTick = document.getElementById("slider-center-tick");
   const activeSlider = document.getElementById("active-slider");
   const toolStrip = document.getElementById("tool-strip");
 
   const straightenLabelBtn = document.getElementById("straighten-label-btn");
   const straightenSlider = document.getElementById("straighten-slider");
   const straightenValue = document.getElementById("straighten-value");
+  const rotateLeftBtn = document.getElementById("rotate-left-btn");
+  const rotateRightBtn = document.getElementById("rotate-right-btn");
+  const flipHBtn = document.getElementById("flip-h-btn");
+  const flipVBtn = document.getElementById("flip-v-btn");
   const aspectChips = Array.from(document.querySelectorAll(".aspect-chip"));
   const cropResetBtn = document.getElementById("crop-reset-btn");
   const cropDoneBtn = document.getElementById("crop-done-btn");
@@ -134,6 +153,14 @@
   const brushNewBtn = document.getElementById("brush-new-btn");
   const brushClearBtn = document.getElementById("brush-clear-btn");
   const brushDoneBtn = document.getElementById("brush-done-btn");
+
+  const healSizeSlider = document.getElementById("heal-size-slider");
+  const healSizeValue = document.getElementById("heal-size-value");
+  const healTeleaBtn = document.getElementById("heal-telea-btn");
+  const healNsBtn = document.getElementById("heal-ns-btn");
+  const healUndoBtn = document.getElementById("heal-undo-btn");
+  const healClearBtn = document.getElementById("heal-clear-btn");
+  const healDoneBtn = document.getElementById("heal-done-btn");
 
   const maskTargetStrip = document.getElementById("mask-target-strip");
   const maskTargetLabel = document.getElementById("mask-target-label");
@@ -205,6 +232,12 @@
   let maskHasStrokes = false;
   let isPainting = false;
   let lastPaintPt = null;
+
+  // Healing Brush state
+  let healSizePct = 6;
+  let healMethod = "telea"; // "telea" | "ns"
+  let isHealing = false;
+  let currentHealStroke = null;
 
   let renderTimer = null;
   let renderAbort = null;
@@ -334,6 +367,86 @@
     return values;
   }
 
+  // ---- Healing Layer Helpers ----
+  function findHealLayer() {
+    return editStack.find((s) => s.type === "heal") || null;
+  }
+
+  function getOrCreateHealLayer() {
+    let layer = findHealLayer();
+    if (!layer) {
+      layer = {
+        id: `heal-${Date.now()}`,
+        type: "heal",
+        enabled: true,
+        method: healMethod,
+        strokes: [],
+      };
+      editStack.push(layer);
+    }
+    return layer;
+  }
+
+  function getSerializedHealLayers() {
+    return editStack
+      .filter((s) => s.type === "heal" && s.enabled && Array.isArray(s.strokes) && s.strokes.length > 0)
+      .map((s) => ({
+        id: s.id,
+        enabled: true,
+        method: s.method === "ns" ? "ns" : "telea",
+        strokes: s.strokes.map((st) => ({
+          radius_norm: st.radius_norm,
+          points: st.points,
+        })),
+      }));
+  }
+
+  function syncHealButtons() {
+    const layer = findHealLayer();
+    const count = layer && layer.strokes ? layer.strokes.length : 0;
+    healUndoBtn.disabled = count === 0;
+    healClearBtn.disabled = count === 0;
+    healTeleaBtn.classList.toggle("active", healMethod === "telea");
+    healNsBtn.classList.toggle("active", healMethod === "ns");
+  }
+
+  function ensureHealCanvasSize() {
+    const out = computePostGeometryDims();
+    if (!out.w || !out.h) return;
+    const scale = Math.min(1, MASK_MAX_EDGE / Math.max(out.w, out.h));
+    const hw = Math.max(16, Math.round(out.w * scale));
+    const hh = Math.max(16, Math.round(out.h * scale));
+    if (healCanvas.width !== hw || healCanvas.height !== hh) {
+      healCanvas.width = hw;
+      healCanvas.height = hh;
+    }
+  }
+
+  function drawHealGuideDot(nx, ny, radiusNorm) {
+    const x = nx * healCanvas.width;
+    const y = ny * healCanvas.height;
+    const r = Math.max(2, radiusNorm * Math.min(healCanvas.width, healCanvas.height) * 0.5);
+    healCtx.fillStyle = "rgba(245, 158, 11, 1)";
+    healCtx.beginPath();
+    healCtx.arc(x, y, r, 0, Math.PI * 2);
+    healCtx.fill();
+  }
+
+  function drawHealGuideSegment(p0, p1, radiusNorm) {
+    const r = Math.max(2, radiusNorm * Math.min(healCanvas.width, healCanvas.height) * 0.5);
+    healCtx.strokeStyle = "rgba(245, 158, 11, 1)";
+    healCtx.lineWidth = r * 2;
+    healCtx.lineCap = "round";
+    healCtx.beginPath();
+    healCtx.moveTo(p0[0] * healCanvas.width, p0[1] * healCanvas.height);
+    healCtx.lineTo(p1[0] * healCanvas.width, p1[1] * healCanvas.height);
+    healCtx.stroke();
+  }
+
+  function clearHealGuide() {
+    healCtx.clearRect(0, 0, healCanvas.width, healCanvas.height);
+  }
+
   function upsertManualStep(type, params) {
     const lastAiIdx = lastAiIndexForSlider(type);
     const existingIdx = editStack.findIndex((s) => s.type === type);
@@ -358,7 +471,7 @@
   function getSerializedEdits({ includeCrop = true } = {}) {
     const flattened = [];
     for (const step of editStack) {
-      if (!step.enabled || step.type === "mask") continue;
+      if (!step.enabled || step.type === "mask" || step.type === "heal") continue;
       if (step.type === "ai") {
         step.changes.forEach((chg, idx) => {
           flattened.push({
@@ -379,6 +492,16 @@
             y: step.params.y,
             w: step.params.w,
             h: step.params.h,
+          },
+        });
+      } else if (step.type === "flip") {
+        flattened.push({
+          id: step.id,
+          type: "flip",
+          enabled: true,
+          params: {
+            h: step.params.h ? 1 : 0,
+            v: step.params.v ? 1 : 0,
           },
         });
       } else {
@@ -415,6 +538,15 @@
     if (!imageMeta) return { w: 0, h: 0 };
     let w = imageMeta.width;
     let h = imageMeta.height;
+    const rotStep = findManualStep("rotate");
+    if (rotStep && rotStep.enabled) {
+      const deg = ((Math.round(rotStep.params.value || 0) % 360) + 360) % 360;
+      if (deg === 90 || deg === 270) {
+        const tmp = w;
+        w = h;
+        h = tmp;
+      }
+    }
     const strVal = getEffectiveScalar("straighten");
     if (Math.abs(strVal) >= 0.05) {
       const rad = (Math.abs(strVal) * Math.PI) / 180;
@@ -547,12 +679,13 @@
   }
 
   function updateBrushCursor(e) {
-    if (activeCategory !== "brush" || e.pointerType === "touch") {
+    if ((activeCategory !== "brush" && activeCategory !== "heal") || e.pointerType === "touch") {
       brushCursor.hidden = true;
       return;
     }
     const pt = pointerToMaskCoords(e);
-    const diam = Math.max(6, (brushSizePct / 100) * Math.min(pt.rectW, pt.rectH));
+    const pct = activeCategory === "heal" ? healSizePct : brushSizePct;
+    const diam = Math.max(6, (pct / 100) * Math.min(pt.rectW, pt.rectH));
     brushCursor.style.width = `${diam}px`;
     brushCursor.style.height = `${diam}px`;
     brushCursor.style.left = `${pt.localX}px`;
@@ -672,6 +805,7 @@
     imageStage.style.width = `${Math.floor(stageW)}px`;
     imageStage.style.height = `${Math.floor(stageH)}px`;
     ensureMaskCanvasSize();
+    ensureHealCanvasSize();
   }
 
   function updateDisplayedImage() {
@@ -705,8 +839,19 @@
       const c = findManualStep("crop");
       return Boolean(c && c.enabled && !isDefaultCrop(c.params));
     }
+    if (toolKey === "rotate") {
+      const r = findManualStep("rotate");
+      return Boolean(r && r.enabled && ((Math.round(r.params.value || 0) % 360) + 360) % 360 !== 0);
+    }
+    if (toolKey === "flip") {
+      const f = findManualStep("flip");
+      return Boolean(f && f.enabled && (f.params.h || f.params.v));
+    }
     if (toolKey === "brush") {
       return editStack.some((s) => s.type === "mask" && s.enabled);
+    }
+    if (toolKey === "heal") {
+      return editStack.some((s) => s.type === "heal" && s.enabled && s.strokes && s.strokes.length > 0);
     }
     const val = getEffectiveScalar(toolKey);
     const eps = toolKey === "exposure" ? 1e-3 : 0.05;
@@ -726,12 +871,13 @@
       tab.querySelector(".cat-dot").hidden = !hasAny;
     });
 
-    if (activeCategory !== "crop" && activeCategory !== "brush") {
+    if (activeCategory !== "crop" && activeCategory !== "brush" && activeCategory !== "heal") {
       toolStrip.querySelectorAll(".tool-chip").forEach((chip) => {
         chip.classList.toggle("modified", isToolModified(chip.dataset.tool));
       });
     }
 
+    syncHealButtons();
     updateMetaStrip();
     updateMaskOverlayUI();
     if (!editsBackdrop.hidden) renderEditsList();
@@ -753,8 +899,9 @@
     const includeCrop = activeCategory !== "crop";
     const edits = getSerializedEdits({ includeCrop });
     const maskLayers = includeCrop ? getSerializedMaskLayers() : [];
+    const healLayers = includeCrop ? getSerializedHealLayers() : [];
 
-    if (edits.length === 0 && maskLayers.length === 0) {
+    if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0) {
       if (renderAbort) renderAbort.abort();
       renderIndicator.hidden = true;
       revokeUrl(renderedBlobUrl);
@@ -777,6 +924,7 @@
           image_id: imageMeta.image_id,
           edits,
           mask_layers: maskLayers,
+          heal_layers: healLayers,
         }),
         signal: controller.signal,
       });
@@ -814,7 +962,7 @@
 
   // ---- UI Sync ----
   function renderToolStrip() {
-    if (activeCategory === "crop" || activeCategory === "brush") return;
+    if (activeCategory === "crop" || activeCategory === "brush" || activeCategory === "heal") return;
     const list = CATEGORIES[activeCategory];
     toolStrip.innerHTML = "";
     list.forEach((toolKey) => {
@@ -832,13 +980,14 @@
 
   function syncActiveSlider() {
     const spec = TOOLS[activeTool];
-    if (!spec || activeCategory === "crop" || activeCategory === "brush") return;
+    if (!spec || activeCategory === "crop" || activeCategory === "brush" || activeCategory === "heal") return;
     const val = getEffectiveScalar(activeTool);
     sliderLabel.textContent = spec.label;
     activeSlider.min = String(spec.min);
     activeSlider.max = String(spec.max);
     activeSlider.step = String(spec.step);
     activeSlider.value = String(val);
+    sliderCenterTick.hidden = Number(spec.min) >= 0;
     sliderValue.textContent = spec.fmt(val);
     sliderResetHint.hidden = Math.abs(val) < 1e-4;
     toolStrip.querySelectorAll(".tool-chip").forEach((c) => {
@@ -851,6 +1000,17 @@
     straightenSlider.value = String(strVal);
     straightenValue.textContent = TOOLS.straighten.fmt(strVal);
 
+    const rotStep = findManualStep("rotate");
+    const rotDeg = rotStep && rotStep.enabled ? ((Math.round(rotStep.params.value || 0) % 360) + 360) % 360 : 0;
+    rotateLeftBtn.classList.toggle("active", rotDeg === 270);
+    rotateRightBtn.classList.toggle("active", rotDeg === 90);
+
+    const flipStep = findManualStep("flip");
+    const fh = Boolean(flipStep && flipStep.enabled && flipStep.params.h);
+    const fv = Boolean(flipStep && flipStep.enabled && flipStep.params.v);
+    flipHBtn.classList.toggle("active", fh);
+    flipVBtn.classList.toggle("active", fv);
+
     const cropStep = findManualStep("crop");
     draftCrop = cropStep ? { ...cropStep.params } : { ...DEFAULT_CROP };
     selectedAspect = cropStep?.params?.aspect || "original";
@@ -858,6 +1018,38 @@
       chip.classList.toggle("active", chip.dataset.aspect === selectedAspect);
     });
     updateCropBoxUI();
+  }
+
+  function applyRotateStep(deltaDeg) {
+    const existing = findManualStep("rotate");
+    const cur = existing && existing.enabled ? Math.round(existing.params.value || 0) : 0;
+    const next = ((cur + deltaDeg) % 360 + 360) % 360;
+    if (next === 0) {
+      removeStepByType("rotate");
+    } else {
+      upsertManualStep("rotate", { value: next });
+    }
+    // Reset crop box on 90-degree rotation so normalized bounds stay intuitive.
+    removeStepByType("crop");
+    syncCropControls();
+    updateIndicators();
+    scheduleRender(true);
+  }
+
+  function toggleFlipAxis(axis) {
+    const existing = findManualStep("flip");
+    const h = existing && existing.enabled && existing.params.h ? 1 : 0;
+    const v = existing && existing.enabled && existing.params.v ? 1 : 0;
+    const nextH = axis === "h" ? (h ? 0 : 1) : h;
+    const nextV = axis === "v" ? (v ? 0 : 1) : v;
+    if (!nextH && !nextV) {
+      removeStepByType("flip");
+    } else {
+      upsertManualStep("flip", { h: nextH, v: nextV });
+    }
+    syncCropControls();
+    updateIndicators();
+    scheduleRender(true);
   }
 
   function selectCategory(cat, preferredTool) {
@@ -868,12 +1060,14 @@
       tab.classList.toggle("active", tab.dataset.cat === cat);
     });
 
-    sliderPanel.hidden = cat === "crop" || cat === "brush";
+    sliderPanel.hidden = cat === "crop" || cat === "brush" || cat === "heal";
     cropPanel.hidden = cat !== "crop";
     cropOverlay.hidden = cat !== "crop";
     brushPanel.hidden = cat !== "brush";
-    imageStage.classList.toggle("painting", cat === "brush");
-    if (cat !== "brush") brushCursor.hidden = true;
+    healPanel.hidden = cat !== "heal";
+    healCanvas.hidden = cat !== "heal";
+    imageStage.classList.toggle("painting", cat === "brush" || cat === "heal");
+    if (cat !== "brush" && cat !== "heal") brushCursor.hidden = true;
 
     if (cat === "crop") {
       syncCropControls();
@@ -881,6 +1075,13 @@
     } else if (cat === "brush") {
       ensureMaskCanvasSize();
       overlayVisible = true;
+      if (wasCrop) scheduleRender(true);
+    } else if (cat === "heal") {
+      ensureHealCanvasSize();
+      clearHealGuide();
+      const hl = findHealLayer();
+      if (hl) healMethod = hl.method === "ns" ? "ns" : "telea";
+      syncHealButtons();
       if (wasCrop) scheduleRender(true);
     } else {
       if (preferredTool && CATEGORIES[cat].includes(preferredTool)) {
@@ -929,15 +1130,16 @@
       const isAi = step.type === "ai";
       const isMentor = isAi && step.source === "suggest";
       const isMask = step.type === "mask";
+      const isHeal = step.type === "heal";
       const row = document.createElement("div");
-      row.className = `edit-row${isMentor ? " mentor-row" : isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${step.enabled ? "" : " disabled"}`;
+      row.className = `edit-row${isMentor ? " mentor-row" : isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${isHeal ? " heal-row" : ""}${step.enabled ? "" : " disabled"}`;
 
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = `toggle-switch${step.enabled ? " on" : ""}`;
       toggle.setAttribute(
         "aria-label",
-        isMask ? `Toggle ${step.name}` : isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`
+        isHeal ? "Toggle Healing Brush" : isMask ? `Toggle ${step.name}` : isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`
       );
       toggle.setAttribute("aria-pressed", String(step.enabled));
       toggle.addEventListener("click", () => {
@@ -948,7 +1150,36 @@
         scheduleRender(true);
       });
 
-      if (isMask) {
+      if (isHeal) {
+        const body = document.createElement("div");
+        body.className = "edit-row-ai-body";
+        const titleRow = document.createElement("div");
+        titleRow.className = "edit-row-ai-title";
+        const tag = document.createElement("span");
+        tag.className = "heal-tag";
+        tag.textContent = "HEAL";
+        const nameEl = document.createElement("span");
+        nameEl.className = "edit-row-ai-prompt";
+        nameEl.textContent = "Healing Brush";
+        titleRow.append(tag, nameEl);
+
+        const count = step.strokes ? step.strokes.length : 0;
+        const metaEl = document.createElement("div");
+        metaEl.className = "edit-row-ai-expl";
+        metaEl.textContent = `${step.method === "ns" ? "Navier-Stokes" : "Telea"} · ${count} stroke${count === 1 ? "" : "s"}`;
+
+        const modBtn = document.createElement("button");
+        modBtn.type = "button";
+        modBtn.className = "mask-modify-btn";
+        modBtn.textContent = "Modify";
+        modBtn.addEventListener("click", () => {
+          editsBackdrop.hidden = true;
+          selectCategory("heal");
+        });
+
+        body.append(titleRow, metaEl, modBtn);
+        row.append(toggle, body);
+      } else if (isMask) {
         const body = document.createElement("div");
         body.className = "edit-row-ai-body";
 
@@ -1043,7 +1274,10 @@
       del.type = "button";
       del.className = "edit-row-del";
       del.innerHTML = "&times;";
-      del.setAttribute("aria-label", isMask ? `Delete ${step.name}` : isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`);
+      del.setAttribute(
+        "aria-label",
+        isHeal ? "Delete Healing Brush" : isMask ? `Delete ${step.name}` : isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`
+      );
       del.addEventListener("click", async () => {
         if (isMask && step.maskId) {
           fetch(`/api/masks/${step.maskId}`, { method: "DELETE" }).catch(() => {});
@@ -1090,6 +1324,7 @@
           prompt,
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
+          heal_layers: getSerializedHealLayers(),
           current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
           active_mask_id: isMasked ? targetLayer.maskId : null,
           active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
@@ -1268,9 +1503,25 @@
   cropBox.addEventListener("pointerup", finishCropDrag);
   cropBox.addEventListener("pointercancel", finishCropDrag);
 
-  // ---- Stage Pointer Events (Brush Painting OR Press-and-Hold Compare) ----
+  // ---- Stage Pointer Events (Brush / Heal Painting OR Press-and-Hold Compare) ----
   imageStage.addEventListener("pointerdown", (e) => {
     if (!imageMeta || isUploading || activeCategory === "crop") return;
+
+    if (activeCategory === "heal") {
+      e.preventDefault();
+      ensureHealCanvasSize();
+      healCanvas.hidden = false;
+      isHealing = true;
+      const rect = imageStage.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+      const rNorm = healSizePct / 100;
+      currentHealStroke = { radius_norm: rNorm, points: [[nx, ny]] };
+      drawHealGuideDot(nx, ny, rNorm);
+      imageStage.setPointerCapture(e.pointerId);
+      updateBrushCursor(e);
+      return;
+    }
 
     if (activeCategory === "brush") {
       e.preventDefault();
@@ -1296,6 +1547,21 @@
   });
 
   imageStage.addEventListener("pointermove", (e) => {
+    if (activeCategory === "heal") {
+      updateBrushCursor(e);
+      if (!isHealing || !currentHealStroke) return;
+      e.preventDefault();
+      const rect = imageStage.getBoundingClientRect();
+      const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
+      const prev = currentHealStroke.points[currentHealStroke.points.length - 1];
+      if (Math.hypot(nx - prev[0], ny - prev[1]) >= 0.004) {
+        currentHealStroke.points.push([nx, ny]);
+        drawHealGuideSegment(prev, [nx, ny], currentHealStroke.radius_norm);
+      }
+      return;
+    }
+
     if (activeCategory === "brush") {
       updateBrushCursor(e);
       if (!isPainting) return;
@@ -1320,6 +1586,20 @@
   });
 
   function stopStagePointer() {
+    if (isHealing) {
+      isHealing = false;
+      const finished = currentHealStroke;
+      currentHealStroke = null;
+      clearHealGuide();
+      if (finished && finished.points.length > 0) {
+        const layer = getOrCreateHealLayer();
+        layer.method = healMethod;
+        layer.enabled = true;
+        layer.strokes.push(finished);
+        updateIndicators();
+        scheduleRender(true);
+      }
+    }
     if (isPainting) {
       isPainting = false;
       lastPaintPt = null;
@@ -1451,6 +1731,7 @@
           image_id: imageMeta.image_id,
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers(),
+          heal_layers: getSerializedHealLayers(),
           format,
         }),
       });
@@ -1505,6 +1786,7 @@
           image_id: imageMeta.image_id,
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers(),
+          heal_layers: getSerializedHealLayers(),
           current_values: getAllEffectiveValues(),
         }),
       });
@@ -1645,9 +1927,15 @@
   aspectChips.forEach((chip) => {
     chip.addEventListener("click", () => applyAspectToBox(chip.dataset.aspect));
   });
+  rotateLeftBtn.addEventListener("click", () => applyRotateStep(-90));
+  rotateRightBtn.addEventListener("click", () => applyRotateStep(90));
+  flipHBtn.addEventListener("click", () => toggleFlipAxis("h"));
+  flipVBtn.addEventListener("click", () => toggleFlipAxis("v"));
   cropResetBtn.addEventListener("click", () => {
     removeStepByType("crop");
     removeStepByType("straighten");
+    removeStepByType("rotate");
+    removeStepByType("flip");
     syncCropControls();
     updateIndicators();
     scheduleRender(true);
@@ -1722,6 +2010,54 @@
     updateMaskOverlayUI();
   });
 
+  // Healing Brush panel events
+  healSizeSlider.addEventListener("input", () => {
+    healSizePct = parseInt(healSizeSlider.value, 10);
+    healSizeValue.textContent = `${healSizePct}%`;
+  });
+  healTeleaBtn.addEventListener("click", () => {
+    healMethod = "telea";
+    const layer = findHealLayer();
+    if (layer && layer.strokes.length > 0) {
+      layer.method = "telea";
+      scheduleRender(true);
+    }
+    syncHealButtons();
+    updateIndicators();
+  });
+  healNsBtn.addEventListener("click", () => {
+    healMethod = "ns";
+    const layer = findHealLayer();
+    if (layer && layer.strokes.length > 0) {
+      layer.method = "ns";
+      scheduleRender(true);
+    }
+    syncHealButtons();
+    updateIndicators();
+  });
+  healUndoBtn.addEventListener("click", () => {
+    const layer = findHealLayer();
+    if (!layer || !layer.strokes.length) return;
+    layer.strokes.pop();
+    if (layer.strokes.length === 0) {
+      removeStepById(layer.id);
+    }
+    updateIndicators();
+    scheduleRender(true);
+  });
+  healClearBtn.addEventListener("click", () => {
+    const layer = findHealLayer();
+    if (!layer) return;
+    removeStepById(layer.id);
+    clearHealGuide();
+    updateIndicators();
+    scheduleRender(true);
+  });
+  healDoneBtn.addEventListener("click", () => {
+    clearHealGuide();
+    selectCategory("light", TOOLS.exposure ? "exposure" : undefined);
+  });
+
   // Category tabs
   catTabs.forEach((tab) => {
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
@@ -1768,6 +2104,13 @@
   loadToolRegistry().catch((err) => {
     showError(err instanceof Error ? err.message : "Could not load editing tools.");
   });
+
+  // Register auto-updating PWA service worker when supported.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
 
   let dragDepth = 0;
   viewer.addEventListener("dragenter", (e) => {

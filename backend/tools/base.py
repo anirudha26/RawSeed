@@ -21,6 +21,12 @@ def linear_to_srgb(arr: np.ndarray) -> np.ndarray:
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1.0 / 2.4) - 0.055)
 
 
+def srgb_to_linear(arr: np.ndarray) -> np.ndarray:
+    """Exact IEC 61966-2-1 inverse sRGB transfer function on [0, 1] float32."""
+    x = np.clip(arr, 0.0, 1.0)
+    return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
+
+
 def clamp(value: float, lo: float, hi: float) -> float:
     """Clamp float to [lo, hi]; non-finite values fall back to 0.0."""
     if not math.isfinite(value):

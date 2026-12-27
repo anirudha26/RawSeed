@@ -17,6 +17,8 @@ from backend.tools import (
     TOOL_REGISTRY,
 )
 from backend.tools.base import linear_to_srgb
+from backend.tools.denoise_luma import apply_denoise_combined
+from backend.tools.heal import inpaint_strokes
 from backend.tools.straighten import inscribed_crop_size
 
 _PREVIEW_JPEG_QUALITY = 88
@@ -24,6 +26,7 @@ _EXPORT_JPEG_QUALITY = 95
 
 EDIT_TYPES = frozenset(TOOL_REGISTRY.keys())
 MASKABLE_EDIT_TYPES = MASKABLE_KEYS
+_DENOISE_KEYS = frozenset({"denoise_luma", "denoise_color"})
 
 
 def _normalize_active_params(edits: Iterable[dict[str, Any]]) -> dict[str, Any]:
@@ -34,7 +37,7 @@ def _normalize_active_params(edits: Iterable[dict[str, Any]]) -> dict[str, Any]:
             continue
         key = step.get("type")
         spec = TOOL_REGISTRY.get(key)
-        if spec is None:
+        if spec is None or key == "heal":
             continue
         values[key] = spec.extract_and_clamp(step.get("params") or {})
     return values
@@ -52,9 +55,13 @@ def has_geometry_edits(edits: Iterable[dict[str, Any]]) -> bool:
 def compute_output_dimensions(
     width: int, height: int, edits: Iterable[dict[str, Any]]
 ) -> tuple[int, int]:
-    """Compute exact output pixel dimensions after enabled straighten and crop."""
+    """Compute exact output pixel dimensions after rotate, flip, straighten, and crop."""
     params = _normalize_active_params(edits)
     out_w, out_h = width, height
+
+    rotate_deg = params.get("rotate")
+    if rotate_deg is not None and (int(rotate_deg) % 360) in (90, 270):
+        out_w, out_h = out_h, out_w
 
     angle_deg = params.get("straighten")
     if angle_deg is not None and TOOL_REGISTRY["straighten"].check_active(angle_deg):
@@ -73,11 +80,39 @@ def compute_output_dimensions(
     return out_w, out_h
 
 
-def apply_edit_stack(
-    linear_rgb: np.ndarray, edits: Iterable[dict[str, Any]]
+def _run_tools_list(
+    out: np.ndarray,
+    active_tools: list[tuple[Any, Any]],
 ) -> np.ndarray:
-    """Apply enabled tool plugins in deterministic registry order."""
+    """Execute tool plugins with single-pass optimization for luma+color denoise."""
+    denoise_done = False
+    params_map = {t.key: v for t, v in active_tools}
+    has_both_denoise = "denoise_luma" in params_map and "denoise_color" in params_map
+
+    for tool, value in active_tools:
+        if has_both_denoise and tool.key in _DENOISE_KEYS:
+            if not denoise_done:
+                out = apply_denoise_combined(
+                    out,
+                    luma_strength=float(params_map["denoise_luma"]),
+                    color_strength=float(params_map["denoise_color"]),
+                )
+                denoise_done = True
+            continue
+        out = tool.apply(out, value)
+    return out
+
+
+def apply_edit_stack(
+    linear_rgb: np.ndarray,
+    edits: Iterable[dict[str, Any]],
+    heal_layers: Iterable[dict[str, Any]] = (),
+) -> np.ndarray:
+    """Apply enabled tool plugins in deterministic registry order (+ heal strokes)."""
     params = _normalize_active_params(edits)
+    enabled_heals = [
+        h for h in heal_layers if h.get("enabled", True) and h.get("strokes")
+    ]
     out = np.asarray(linear_rgb, dtype=np.float32)
 
     active_tools = [
@@ -85,12 +120,20 @@ def apply_edit_stack(
         for tool in ORDERED_TOOLS
         if tool.key in params and tool.check_active(params[tool.key])
     ]
-    if not active_tools:
+    if not active_tools and not enabled_heals:
         return out
 
     out = out.copy()
-    for tool, value in active_tools:
-        out = tool.apply(out, value)
+    heal_order = TOOL_REGISTRY["heal"].order if "heal" in TOOL_REGISTRY else 38
+    pre_heal = [(t, v) for t, v in active_tools if t.order < heal_order]
+    post_heal = [(t, v) for t, v in active_tools if t.order >= heal_order]
+
+    out = _run_tools_list(out, pre_heal)
+    for heal in enabled_heals:
+        out = inpaint_strokes(
+            out, heal.get("strokes") or [], method=str(heal.get("method", "telea"))
+        )
+    out = _run_tools_list(out, post_heal)
 
     return np.ascontiguousarray(out, dtype=np.float32)
 
@@ -171,9 +214,10 @@ def apply_full_pipeline(
     linear_rgb: np.ndarray,
     global_edits: Iterable[dict[str, Any]],
     mask_layers: Iterable[tuple[np.ndarray, Iterable[dict[str, Any]], float]] = (),
+    heal_layers: Iterable[dict[str, Any]] = (),
 ) -> np.ndarray:
-    """Run global plugins first (including geometry), then blend enabled mask layers."""
-    out = apply_edit_stack(linear_rgb, global_edits)
+    """Run global plugins + heal strokes first, then blend enabled mask layers."""
+    out = apply_edit_stack(linear_rgb, global_edits, heal_layers=heal_layers)
     for mask_u8, layer_edits, feather in mask_layers:
         out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
     return out

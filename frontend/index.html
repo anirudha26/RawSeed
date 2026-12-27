@@ -4,8 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0b0d" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="RawSeed" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
   <title>RawSeed</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -83,6 +88,8 @@
 
         <!-- Translucent Red Brush Mask Overlay Canvas -->
         <canvas id="mask-canvas" class="mask-canvas" hidden></canvas>
+        <!-- Healing Stroke Guide Canvas (shown only while painting a spot) -->
+        <canvas id="heal-canvas" class="heal-canvas" hidden></canvas>
         <div id="brush-cursor" class="brush-cursor" hidden aria-hidden="true"></div>
 
         <!-- Interactive Crop Overlay -->
@@ -131,7 +138,7 @@
           <span id="slider-value" class="slider-value">0.00 EV</span>
         </div>
         <div class="slider-wrap">
-          <span class="slider-center-tick" aria-hidden="true"></span>
+          <span id="slider-center-tick" class="slider-center-tick" aria-hidden="true"></span>
           <input id="active-slider" class="range-slider" type="range" min="-4" max="4" step="0.05" value="0" />
         </div>
         <div id="tool-strip" class="tool-strip" role="tablist" aria-label="Tools"></div>
@@ -149,14 +156,24 @@
           <span class="slider-center-tick" aria-hidden="true"></span>
           <input id="straighten-slider" class="range-slider" type="range" min="-45" max="45" step="0.1" value="0" />
         </div>
+        <div class="crop-transform-row">
+          <button id="rotate-left-btn" class="mini-btn transform-btn" type="button" title="Rotate 90° left">&#8634; 90°</button>
+          <button id="rotate-right-btn" class="mini-btn transform-btn" type="button" title="Rotate 90° right">&#8635; 90°</button>
+          <button id="flip-h-btn" class="mini-btn transform-btn" type="button" title="Flip horizontal">&#8596; Flip H</button>
+          <button id="flip-v-btn" class="mini-btn transform-btn" type="button" title="Flip vertical">&#8597; Flip V</button>
+        </div>
         <div class="crop-controls-row">
           <div id="aspect-strip" class="aspect-strip">
             <button class="aspect-chip active" data-aspect="original" type="button">Original</button>
             <button class="aspect-chip" data-aspect="free" type="button">Free</button>
             <button class="aspect-chip" data-aspect="1:1" type="button">1:1</button>
             <button class="aspect-chip" data-aspect="4:5" type="button">4:5</button>
+            <button class="aspect-chip" data-aspect="5:4" type="button">5:4</button>
+            <button class="aspect-chip" data-aspect="3:2" type="button">3:2</button>
+            <button class="aspect-chip" data-aspect="2:3" type="button">2:3</button>
             <button class="aspect-chip" data-aspect="4:3" type="button">4:3</button>
             <button class="aspect-chip" data-aspect="16:9" type="button">16:9</button>
+            <button class="aspect-chip" data-aspect="9:16" type="button">9:16</button>
           </div>
           <div class="crop-action-btns">
             <button id="crop-reset-btn" class="mini-btn" type="button">Reset</button>
@@ -195,8 +212,26 @@
         </div>
       </div>
 
+      <!-- Healing Brush Panel -->
+      <div id="heal-panel" class="control-panel" hidden>
+        <div class="slider-header">
+          <span class="brush-label">Spot Size</span>
+          <span id="heal-size-value" class="slider-value">6%</span>
+        </div>
+        <input id="heal-size-slider" class="range-slider compact" type="range" min="2" max="25" step="1" value="6" />
+        <div class="brush-actions-row">
+          <div class="segmented heal-seg">
+            <button id="heal-telea-btn" class="seg-btn active" type="button">Telea</button>
+            <button id="heal-ns-btn" class="seg-btn" type="button">Navier-Stokes</button>
+          </div>
+          <button id="heal-undo-btn" class="mini-btn" type="button" disabled>Undo</button>
+          <button id="heal-clear-btn" class="mini-btn" type="button" disabled>Clear</button>
+          <button id="heal-done-btn" class="mini-btn primary" type="button">Done</button>
+        </div>
+      </div>
+
       <!-- Category Tabs -->
-      <nav class="category-tabs five-col" aria-label="Adjustment categories">
+      <nav class="category-tabs six-col" aria-label="Adjustment categories">
         <button class="cat-tab active" data-cat="light" type="button">
           <span>Light</span>
           <span class="cat-dot" hidden></span>
@@ -215,6 +250,10 @@
         </button>
         <button class="cat-tab" data-cat="brush" type="button">
           <span>Brush</span>
+          <span class="cat-dot" hidden></span>
+        </button>
+        <button class="cat-tab" data-cat="heal" type="button">
+          <span>Heal</span>
           <span class="cat-dot" hidden></span>
         </button>
       </nav>
