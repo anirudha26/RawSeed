@@ -81,6 +81,10 @@
       <div id="image-stage" class="image-stage" hidden>
         <img id="preview-img" class="preview-img" alt="Working preview" draggable="false" />
 
+        <!-- Translucent Red Brush Mask Overlay Canvas -->
+        <canvas id="mask-canvas" class="mask-canvas" hidden></canvas>
+        <div id="brush-cursor" class="brush-cursor" hidden aria-hidden="true"></div>
+
         <!-- Interactive Crop Overlay -->
         <div id="crop-overlay" class="crop-overlay" hidden>
           <div id="crop-box" class="crop-box">
@@ -161,8 +165,38 @@
         </div>
       </div>
 
+      <!-- Brush Mask Panel -->
+      <div id="brush-panel" class="control-panel" hidden>
+        <div class="brush-sliders-grid">
+          <div class="brush-slider-col">
+            <div class="slider-header">
+              <span class="brush-label">Size</span>
+              <span id="brush-size-value" class="slider-value">14%</span>
+            </div>
+            <input id="brush-size-slider" class="range-slider compact" type="range" min="3" max="45" step="1" value="14" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header">
+              <span class="brush-label">Feather</span>
+              <span id="brush-feather-value" class="slider-value">50%</span>
+            </div>
+            <input id="brush-feather-slider" class="range-slider compact" type="range" min="0" max="100" step="1" value="50" />
+          </div>
+        </div>
+        <div class="brush-actions-row">
+          <div class="segmented">
+            <button id="brush-paint-btn" class="seg-btn active" type="button">Paint</button>
+            <button id="brush-erase-btn" class="seg-btn" type="button">Eraser</button>
+          </div>
+          <button id="brush-overlay-btn" class="mini-btn active" type="button" aria-pressed="true">Mask On</button>
+          <button id="brush-new-btn" class="mini-btn" type="button">New</button>
+          <button id="brush-clear-btn" class="mini-btn" type="button">Clear</button>
+          <button id="brush-done-btn" class="mini-btn primary" type="button">Done</button>
+        </div>
+      </div>
+
       <!-- Category Tabs -->
-      <nav class="category-tabs" aria-label="Adjustment categories">
+      <nav class="category-tabs five-col" aria-label="Adjustment categories">
         <button class="cat-tab active" data-cat="light" type="button">
           <span>Light</span>
           <span class="cat-dot" hidden></span>
@@ -179,7 +213,19 @@
           <span>Crop</span>
           <span class="cat-dot" hidden></span>
         </button>
+        <button class="cat-tab" data-cat="brush" type="button">
+          <span>Brush</span>
+          <span class="cat-dot" hidden></span>
+        </button>
       </nav>
+
+      <!-- Active Mask Target Chip for AI Chat -->
+      <div id="mask-target-strip" class="mask-target-strip" hidden>
+        <span class="mask-tag">MASK</span>
+        <span id="mask-target-label" class="mask-target-label">Targeting Brush Mask 1</span>
+        <button id="mask-target-overlay-btn" class="mask-target-action" type="button">Show</button>
+        <button id="mask-target-clear-btn" class="ai-dismiss" type="button" aria-label="Switch back to global edits">&times;</button>
+      </div>
 
       <!-- AI Response Strip -->
       <div id="ai-response-strip" class="ai-response-strip" hidden aria-live="polite">

@@ -23,9 +23,11 @@ from backend.image_engine import (
     UnsupportedFormatError,
     cache,
     decode_and_cache,
+    decode_mask_png,
     export_full_resolution,
     get_libraw_version,
-    render_ai_preview_jpeg,
+    masks,
+    render_ai_preview_jpegs,
     render_preview,
     validate_extension,
 )
@@ -58,14 +60,33 @@ class EditStep(BaseModel):
     params: dict[str, float] = Field(default_factory=dict)
 
 
+class MaskLayer(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    mask_id: str = Field(..., min_length=1, max_length=64)
+    enabled: bool = True
+    feather: float = Field(0.0, ge=0.0, le=100.0)
+    edits: list[EditStep] = Field(default_factory=list)
+
+
+class MaskCreateRequest(BaseModel):
+    image_id: str = Field(..., min_length=1, max_length=128)
+    mask_png_b64: str = Field(..., min_length=1)
+
+
+class MaskUpdateRequest(BaseModel):
+    mask_png_b64: str = Field(..., min_length=1)
+
+
 class RenderRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
+    mask_layers: list[MaskLayer] = Field(default_factory=list)
 
 
 class ExportRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
+    mask_layers: list[MaskLayer] = Field(default_factory=list)
     format: Literal["jpeg", "tiff"] = "jpeg"
 
 
@@ -73,10 +94,13 @@ class AiEditRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     prompt: str = Field(..., min_length=1, max_length=600)
     edits: list[EditStep] = Field(default_factory=list)
+    mask_layers: list[MaskLayer] = Field(default_factory=list)
     current_values: dict[str, float] = Field(default_factory=dict)
+    active_mask_id: str | None = None
+    active_mask_feather: float = Field(0.0, ge=0.0, le=100.0)
 
 
-app = FastAPI(title="RawSeed", version="0.3.0")
+app = FastAPI(title="RawSeed", version="0.4.0")
 
 
 @app.get("/api/health")
@@ -140,17 +164,66 @@ def get_info(image_id: str) -> dict:
     return cached.to_metadata()
 
 
+@app.post("/api/masks")
+async def create_mask(req: MaskCreateRequest) -> dict:
+    """Decode and cache a 0-255 grayscale PNG brush mask for the active image."""
+    if cache.get(req.image_id) is None:
+        raise HTTPException(status_code=404, detail="Image not found or replaced.")
+    try:
+        mask_u8, coverage_pct = await run_in_threadpool(decode_mask_png, req.mask_png_b64)
+    except ImageDecodeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    mask_id = masks.create(req.image_id, mask_u8)
+    h, w = mask_u8.shape[:2]
+    return {
+        "mask_id": mask_id,
+        "width": w,
+        "height": h,
+        "coverage_pct": coverage_pct,
+    }
+
+
+@app.put("/api/masks/{mask_id}")
+async def update_mask(mask_id: str, req: MaskUpdateRequest) -> dict:
+    """Replace an existing cached brush mask with updated strokes."""
+    try:
+        mask_u8, coverage_pct = await run_in_threadpool(decode_mask_png, req.mask_png_b64)
+    except ImageDecodeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if not masks.update(mask_id, mask_u8):
+        raise HTTPException(status_code=404, detail="Mask not found.")
+
+    h, w = mask_u8.shape[:2]
+    return {
+        "mask_id": mask_id,
+        "width": w,
+        "height": h,
+        "coverage_pct": coverage_pct,
+    }
+
+
+@app.delete("/api/masks/{mask_id}")
+def delete_mask(mask_id: str) -> dict:
+    """Delete a cached brush mask and release its memory."""
+    if not masks.delete(mask_id):
+        raise HTTPException(status_code=404, detail="Mask not found.")
+    return {"deleted": True, "mask_id": mask_id}
+
+
 @app.post("/api/render")
 async def render_image(req: RenderRequest) -> Response:
-    """Render the current non-destructive edit stack on the 1200px preview buffer."""
+    """Render global edits and brush mask layers on the 1200px preview buffer."""
     cached = cache.get(req.image_id)
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
 
     edits_payload = [step.model_dump() for step in req.edits]
+    masks_payload = [layer.model_dump() for layer in req.mask_layers]
     try:
         jpeg_bytes, out_w, out_h, render_ms = await run_in_threadpool(
-            render_preview, cached, edits_payload
+            render_preview, cached, edits_payload, masks_payload
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
@@ -169,15 +242,16 @@ async def render_image(req: RenderRequest) -> Response:
 
 @app.post("/api/export")
 async def export_image(req: ExportRequest) -> Response:
-    """Apply the edit stack to the cached full-resolution 16-bit array and download."""
+    """Apply global edits and mask layers to cached full-resolution 16-bit array."""
     cached = cache.get(req.image_id)
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
 
     edits_payload = [step.model_dump() for step in req.edits]
+    masks_payload = [layer.model_dump() for layer in req.mask_layers]
     try:
         data, media_type, out_name, out_w, out_h, export_ms = await run_in_threadpool(
-            export_full_resolution, cached, edits_payload, req.format
+            export_full_resolution, cached, edits_payload, req.format, masks_payload
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}") from exc
@@ -212,13 +286,28 @@ async def ai_edit(req: AiEditRequest) -> dict:
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
 
+    is_masked = bool(req.active_mask_id)
+    if is_masked and masks.get(req.active_mask_id, image_id=req.image_id) is None:
+        raise HTTPException(status_code=404, detail="Active brush mask not found.")
+
     edits_payload = [step.model_dump() for step in req.edits]
+    masks_payload = [layer.model_dump() for layer in req.mask_layers]
     try:
-        preview_jpeg = await run_in_threadpool(
-            render_ai_preview_jpeg, cached, edits_payload
+        clean_jpeg, overlay_jpeg = await run_in_threadpool(
+            render_ai_preview_jpegs,
+            cached,
+            edits_payload,
+            masks_payload,
+            req.active_mask_id,
+            req.active_mask_feather,
         )
         result = await run_in_threadpool(
-            suggest_edits, prompt, preview_jpeg, req.current_values
+            suggest_edits,
+            prompt,
+            clean_jpeg,
+            req.current_values,
+            overlay_jpeg,
+            is_masked,
         )
     except AiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

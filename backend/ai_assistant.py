@@ -81,6 +81,16 @@ STRICT RULES:
 6. If the user asks for something impossible or generative (e.g., remove an object/person, change the background, add clouds, crop), return `changes: []` and briefly explain in `explanation` that RawSeed only supports pure mathematical slider edits.
 """
 
+MASK_SYSTEM_INSTRUCTION = SYSTEM_INSTRUCTION + """
+SELECTIVE BRUSH MASK MODE (ACTIVE):
+- You are given TWO images:
+  1. Image 1: the clean, un-tinted current photo (use this to judge true exposure, highlights, shadows, and white balance).
+  2. Image 2: the same photo with a translucent RED overlay marking the user's painted brush mask.
+- The slider values you return will be applied ONLY inside the masked red region using smooth OpenCV feathered alpha blending.
+- Judge adjustments specifically for the masked subject/region (e.g., brighten the face inside the mask, recover the sky inside the mask).
+- Do NOT include `straighten` or `crop` in `changes` for masked edits.
+"""
+
 
 class SliderChange(BaseModel):
     slider: SliderName
@@ -147,11 +157,16 @@ def _clean_one_line(text: str) -> str:
 
 
 def sanitize_ai_response(
-    raw: AiEditResponse, current_values: dict[str, float]
+    raw: AiEditResponse,
+    current_values: dict[str, float],
+    *,
+    allow_geometry: bool = True,
 ) -> dict[str, Any]:
     """Deduplicate, clamp, snap, and filter no-ops from a structured Gemini response."""
     latest: dict[str, float] = {}
     for change in raw.changes:
+        if not allow_geometry and change.slider == "straighten":
+            continue
         latest[change.slider] = snap_and_clamp(change.slider, change.value)
 
     formatted_changes: list[dict[str, Any]] = []
@@ -186,12 +201,25 @@ def sanitize_ai_response(
     }
 
 
-def _build_user_prompt(prompt: str, current_values: dict[str, float]) -> str:
-    lines = ["Current slider values:"]
+def _build_user_prompt(
+    prompt: str, current_values: dict[str, float], *, is_masked: bool = False
+) -> str:
+    heading = (
+        "Current slider values inside the active brush mask:"
+        if is_masked
+        else "Current slider values:"
+    )
+    lines = [heading]
     for slider in SLIDER_SPECS:
+        if is_masked and slider == "straighten":
+            continue
         val = snap_and_clamp(slider, float(current_values.get(slider, 0.0)))
         lines.append(f"- {slider}: {val}")
     lines.append("")
+    if is_masked:
+        lines.append(
+            "Image 1 is the clean un-tinted photo. Image 2 shows the active brush mask in red."
+        )
     lines.append(f"User request: {prompt.strip()}")
     lines.append(
         "Return JSON with a 1-line explanation and ONLY the sliders requested above."
@@ -200,7 +228,11 @@ def _build_user_prompt(prompt: str, current_values: dict[str, float]) -> str:
 
 
 def suggest_edits(
-    prompt: str, preview_jpeg: bytes, current_values: dict[str, float]
+    prompt: str,
+    preview_jpeg: bytes,
+    current_values: dict[str, float],
+    mask_overlay_jpeg: bytes | None = None,
+    is_masked: bool = False,
 ) -> dict[str, Any]:
     """Call Gemini 3.8 Flash with structured JSON output and return sanitized edits."""
     api_key = get_api_key()
@@ -215,19 +247,22 @@ def suggest_edits(
     except ImportError as exc:
         raise AiRequestError("google-genai package is not installed.") from exc
 
-    user_message = _build_user_prompt(prompt, current_values)
+    use_mask = bool(is_masked and mask_overlay_jpeg)
+    user_message = _build_user_prompt(prompt, current_values, is_masked=use_mask)
+    contents: list[Any] = [types.Part.from_bytes(data=preview_jpeg, mime_type="image/jpeg")]
+    if use_mask and mask_overlay_jpeg is not None:
+        contents.append(types.Part.from_bytes(data=mask_overlay_jpeg, mime_type="image/jpeg"))
+    contents.append(user_message)
+
     start = time.perf_counter()
 
     try:
         client = genai.Client(api_key=api_key)
         response = client.models.generate_content(
             model=MODEL_NAME,
-            contents=[
-                types.Part.from_bytes(data=preview_jpeg, mime_type="image/jpeg"),
-                user_message,
-            ],
+            contents=contents,
             config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction=MASK_SYSTEM_INSTRUCTION if use_mask else SYSTEM_INSTRUCTION,
                 response_mime_type="application/json",
                 response_schema=AiEditResponse,
                 temperature=0.1,
@@ -242,7 +277,8 @@ def suggest_edits(
     except Exception as exc:
         raise AiRequestError(f"Gemini request failed: {exc}") from exc
 
-    sanitized = sanitize_ai_response(parsed, current_values)
+    sanitized = sanitize_ai_response(parsed, current_values, allow_geometry=not use_mask)
+    sanitized["masked"] = use_mask
     sanitized["model"] = MODEL_NAME
     sanitized["latency_ms"] = int(round((time.perf_counter() - start) * 1000))
     return sanitized

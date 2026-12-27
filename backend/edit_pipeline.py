@@ -6,6 +6,7 @@ import io
 import math
 from typing import Any, Iterable
 
+import cv2
 import numpy as np
 import tifffile
 from PIL import Image
@@ -37,6 +38,9 @@ EDIT_TYPES = frozenset(
         "crop",
     }
 )
+
+# Geometry stays global; local brush masks apply tone, color, and detail only.
+MASKABLE_EDIT_TYPES = EDIT_TYPES - {"straighten", "crop"}
 
 
 def linear_to_srgb(arr: np.ndarray) -> np.ndarray:
@@ -466,6 +470,111 @@ def apply_edit_stack(
         out = _apply_vignette(out, vignette)
 
     return np.ascontiguousarray(out, dtype=np.float32)
+
+
+def prepare_mask_alpha(
+    mask_u8: np.ndarray,
+    target_w: int,
+    target_h: int,
+    feather: float = 0.0,
+) -> np.ndarray:
+    """Resize a 0-255 uint8 mask and apply resolution-independent OpenCV feathering."""
+    if mask_u8.ndim == 3:
+        mask_u8 = mask_u8[:, :, 0]
+    if mask_u8.shape != (target_h, target_w):
+        mask_resized = cv2.resize(
+            mask_u8, (target_w, target_h), interpolation=cv2.INTER_LINEAR
+        )
+    else:
+        mask_resized = mask_u8
+
+    alpha = mask_resized.astype(np.float32) * (1.0 / 255.0)
+    clamped_feather = max(0.0, min(100.0, float(feather)))
+
+    if clamped_feather >= 1.0:
+        longest = max(target_w, target_h)
+        sigma = max(0.5, (clamped_feather / 100.0) * 0.03 * longest)
+
+        # Downsample large masks only for Gaussian blur so 24-45 MP exports stay fast.
+        if longest > 1200 and sigma > 4.0:
+            scale = min(1.0, max(0.125, 4.0 / sigma), 1200.0 / float(longest))
+            sw = max(8, int(round(target_w * scale)))
+            sh = max(8, int(round(target_h * scale)))
+            small_alpha = cv2.resize(alpha, (sw, sh), interpolation=cv2.INTER_AREA)
+            small_sigma = max(0.5, sigma * scale)
+            small_ksize = max(3, int(round(small_sigma * 6.0)) | 1)
+            small_blur = cv2.GaussianBlur(
+                small_alpha, (small_ksize, small_ksize), sigmaX=small_sigma, sigmaY=small_sigma
+            )
+            alpha = cv2.resize(
+                small_blur, (target_w, target_h), interpolation=cv2.INTER_LINEAR
+            )
+        else:
+            ksize = max(3, int(round(sigma * 6.0)) | 1)
+            alpha = cv2.GaussianBlur(alpha, (ksize, ksize), sigmaX=sigma, sigmaY=sigma)
+
+    return np.clip(alpha, 0.0, 1.0)
+
+
+def apply_masked_layer(
+    base_rgb: np.ndarray,
+    mask_u8: np.ndarray,
+    edits: Iterable[dict[str, Any]],
+    feather: float = 0.0,
+) -> np.ndarray:
+    """Apply tone/color/detail edits inside a feathered mask using OpenCV alpha blending."""
+    local_edits = [
+        step
+        for step in edits
+        if step.get("enabled", True) and step.get("type") in MASKABLE_EDIT_TYPES
+    ]
+    if not local_edits or mask_u8.size == 0:
+        return base_rgb
+
+    height, width = base_rgb.shape[:2]
+    alpha = prepare_mask_alpha(mask_u8, width, height, feather=feather)
+    if float(alpha.max()) < 1e-4:
+        return base_rgb
+
+    edited_rgb = apply_edit_stack(base_rgb, local_edits)
+    alpha_3 = alpha[:, :, None]
+    blended = base_rgb * (1.0 - alpha_3) + edited_rgb * alpha_3
+    return np.ascontiguousarray(blended, dtype=np.float32)
+
+
+def apply_full_pipeline(
+    linear_rgb: np.ndarray,
+    global_edits: Iterable[dict[str, Any]],
+    mask_layers: Iterable[tuple[np.ndarray, Iterable[dict[str, Any]], float]] = (),
+) -> np.ndarray:
+    """Run global edits first (including geometry), then blend enabled mask layers."""
+    out = apply_edit_stack(linear_rgb, global_edits)
+    for mask_u8, layer_edits, feather in mask_layers:
+        out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
+    return out
+
+
+def encode_mask_overlay_jpeg(
+    linear_rgb: np.ndarray,
+    mask_u8: np.ndarray,
+    feather: float = 0.0,
+    quality: int = 75,
+) -> bytes:
+    """Encode sRGB preview with a translucent red OpenCV overlay indicating the mask."""
+    srgb = linear_to_srgb(np.clip(linear_rgb, 0.0, 1.0))
+    height, width = srgb.shape[:2]
+    alpha = prepare_mask_alpha(mask_u8, width, height, feather=feather)
+    overlay_alpha = (alpha * 0.45)[:, :, None]
+
+    red = np.array([1.0, 0.16, 0.16], dtype=np.float32)[None, None, :]
+    tinted = srgb * (1.0 - overlay_alpha) + red * overlay_alpha
+    rgb8 = np.clip(np.rint(tinted * 255.0), 0, 255).astype(np.uint8)
+
+    buf = io.BytesIO()
+    Image.fromarray(rgb8, mode="RGB").save(
+        buf, format="JPEG", quality=quality, optimize=False
+    )
+    return buf.getvalue()
 
 
 def encode_preview_jpeg(

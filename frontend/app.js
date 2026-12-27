@@ -5,6 +5,7 @@
     color: ["temperature", "tint", "vibrance", "saturation"],
     detail: ["ambiance", "clarity", "vignette"],
     crop: ["straighten", "crop"],
+    brush: ["brush"],
   };
 
   const SCALAR_TOOLS = [
@@ -44,6 +45,7 @@
 
   const DEFAULT_CROP = { x: 0, y: 0, w: 1, h: 1 };
   const MIN_CROP = 0.08;
+  const MASK_MAX_EDGE = 800;
 
   // ---- DOM Elements ----
   const uploadBtn = document.getElementById("upload-btn");
@@ -60,6 +62,10 @@
   const emptyState = document.getElementById("empty-state");
   const imageStage = document.getElementById("image-stage");
   const previewImg = document.getElementById("preview-img");
+  const maskCanvas = document.getElementById("mask-canvas");
+  const maskCtx = maskCanvas.getContext("2d");
+  const brushCursor = document.getElementById("brush-cursor");
+
   const comparePill = document.getElementById("compare-pill");
   const renderIndicator = document.getElementById("render-indicator");
   const metaStrip = document.getElementById("meta-strip");
@@ -71,6 +77,7 @@
   const editorTray = document.getElementById("editor-tray");
   const sliderPanel = document.getElementById("slider-panel");
   const cropPanel = document.getElementById("crop-panel");
+  const brushPanel = document.getElementById("brush-panel");
   const sliderLabelBtn = document.getElementById("slider-label-btn");
   const sliderLabel = document.getElementById("slider-label");
   const sliderResetHint = document.getElementById("slider-reset-hint");
@@ -87,6 +94,22 @@
   const cropOverlay = document.getElementById("crop-overlay");
   const cropBox = document.getElementById("crop-box");
   const catTabs = Array.from(document.querySelectorAll(".cat-tab"));
+
+  const brushSizeSlider = document.getElementById("brush-size-slider");
+  const brushSizeValue = document.getElementById("brush-size-value");
+  const brushFeatherSlider = document.getElementById("brush-feather-slider");
+  const brushFeatherValue = document.getElementById("brush-feather-value");
+  const brushPaintBtn = document.getElementById("brush-paint-btn");
+  const brushEraseBtn = document.getElementById("brush-erase-btn");
+  const brushOverlayBtn = document.getElementById("brush-overlay-btn");
+  const brushNewBtn = document.getElementById("brush-new-btn");
+  const brushClearBtn = document.getElementById("brush-clear-btn");
+  const brushDoneBtn = document.getElementById("brush-done-btn");
+
+  const maskTargetStrip = document.getElementById("mask-target-strip");
+  const maskTargetLabel = document.getElementById("mask-target-label");
+  const maskTargetOverlayBtn = document.getElementById("mask-target-overlay-btn");
+  const maskTargetClearBtn = document.getElementById("mask-target-clear-btn");
 
   const aiResponseStrip = document.getElementById("ai-response-strip");
   const aiExplanation = document.getElementById("ai-explanation");
@@ -121,14 +144,28 @@
   let isAiBusy = false;
   let isComparing = false;
 
-  // Ordered non-destructive edit steps:
+  // Ordered non-destructive edit stack:
   //   manual: { id, type: <toolKey>, enabled, params }
-  //   AI:     { id, type: "ai", enabled, prompt, explanation, changes: [{ slider, label, value, formatted }] }
+  //   AI:     { id, type: "ai", enabled, prompt, explanation, changes }
+  //   mask:   { id, type: "mask", enabled, name, maskId, feather, coveragePct, maskDataUrl, changes, explanation }
   let editStack = [];
+  let maskCounter = 0;
+
   let activeCategory = "light";
   let activeTool = "exposure";
   let selectedAspect = "original";
   let draftCrop = { ...DEFAULT_CROP };
+
+  // Brush state
+  let brushSizePct = 14;
+  let brushFeatherPct = 50;
+  let brushMode = "paint"; // "paint" | "erase"
+  let overlayVisible = true;
+  let activeMaskLayerId = null;
+  let maskDirty = false;
+  let maskHasStrokes = false;
+  let isPainting = false;
+  let lastPaintPt = null;
 
   let renderTimer = null;
   let renderAbort = null;
@@ -197,6 +234,11 @@
     );
   }
 
+  function findMaskLayer(id) {
+    if (!id) return null;
+    return editStack.find((s) => s.type === "mask" && s.id === id) || null;
+  }
+
   function findManualStep(type) {
     for (let i = editStack.length - 1; i >= 0; i -= 1) {
       if (editStack[i].type === type) return editStack[i];
@@ -221,7 +263,7 @@
       if (step.type === "ai") {
         const hit = step.changes.find((c) => c.slider === slider);
         if (hit) val = Number(hit.value);
-      } else if (step.type === slider) {
+      } else if (step.type !== "mask" && step.type === slider) {
         val = Number(step.params.value || 0);
       }
     }
@@ -236,6 +278,20 @@
     return values;
   }
 
+  function getMaskEffectiveValues(layer) {
+    const values = {};
+    SCALAR_TOOLS.forEach((key) => {
+      if (key === "straighten") return;
+      values[key] = 0;
+    });
+    if (layer && Array.isArray(layer.changes)) {
+      layer.changes.forEach((c) => {
+        if (c.slider in values) values[c.slider] = Number(c.value);
+      });
+    }
+    return values;
+  }
+
   function upsertManualStep(type, params) {
     const lastAiIdx = lastAiIndexForSlider(type);
     const existingIdx = editStack.findIndex((s) => s.type === type);
@@ -245,8 +301,6 @@
       editStack[existingIdx].enabled = true;
       return;
     }
-
-    // Move or append manual override after any AI step that touched this slider.
     if (existingIdx !== -1) editStack.splice(existingIdx, 1);
     editStack.push({ id: `${type}-${Date.now()}`, type, enabled: true, params });
   }
@@ -262,7 +316,7 @@
   function getSerializedEdits({ includeCrop = true } = {}) {
     const flattened = [];
     for (const step of editStack) {
-      if (!step.enabled) continue;
+      if (!step.enabled || step.type === "mask") continue;
       if (step.type === "ai") {
         step.changes.forEach((chg, idx) => {
           flattened.push({
@@ -297,6 +351,24 @@
     return flattened;
   }
 
+  function getSerializedMaskLayers({ excludeId = null } = {}) {
+    return editStack
+      .filter((s) => s.type === "mask" && s.enabled && s.maskId && s.id !== excludeId)
+      .filter((s) => Array.isArray(s.changes) && s.changes.length > 0)
+      .map((s) => ({
+        id: s.id,
+        mask_id: s.maskId,
+        enabled: true,
+        feather: Number(s.feather || 0),
+        edits: s.changes.map((chg, idx) => ({
+          id: `${s.id}-e-${idx}`,
+          type: chg.slider,
+          enabled: true,
+          params: { value: Number(chg.value) },
+        })),
+      }));
+  }
+
   function computePostGeometryDims() {
     if (!imageMeta) return { w: 0, h: 0 };
     let w = imageMeta.width;
@@ -323,7 +395,224 @@
     return { w, h };
   }
 
-  // ---- Stage Sizing (keeps crop overlay pixel-exact on all browsers) ----
+  // ---- Mask Canvas Management ----
+  function ensureMaskCanvasSize() {
+    const out = computePostGeometryDims();
+    if (!out.w || !out.h) return;
+    const scale = Math.min(1, MASK_MAX_EDGE / Math.max(out.w, out.h));
+    const mw = Math.max(16, Math.round(out.w * scale));
+    const mh = Math.max(16, Math.round(out.h * scale));
+    if (maskCanvas.width === mw && maskCanvas.height === mh) return;
+
+    // Preserve any existing painted strokes when resizing
+    let snapshot = null;
+    if (maskHasStrokes && maskCanvas.width > 0 && maskCanvas.height > 0) {
+      snapshot = document.createElement("canvas");
+      snapshot.width = maskCanvas.width;
+      snapshot.height = maskCanvas.height;
+      snapshot.getContext("2d").drawImage(maskCanvas, 0, 0);
+    }
+    maskCanvas.width = mw;
+    maskCanvas.height = mh;
+    if (snapshot) {
+      maskCtx.drawImage(snapshot, 0, 0, mw, mh);
+    }
+  }
+
+  function clearMaskCanvas() {
+    maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+    maskHasStrokes = false;
+    maskDirty = true;
+  }
+
+  async function restoreMaskCanvas(dataUrl) {
+    ensureMaskCanvasSize();
+    maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+    if (!dataUrl) {
+      maskHasStrokes = false;
+      maskDirty = false;
+      return;
+    }
+    await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        maskCtx.drawImage(img, 0, 0, maskCanvas.width, maskCanvas.height);
+        maskHasStrokes = true;
+        maskDirty = false;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = dataUrl;
+    });
+  }
+
+  function updateMaskOverlayUI() {
+    const show = overlayVisible && (activeCategory === "brush" || Boolean(activeMaskLayerId));
+    maskCanvas.hidden = !show;
+    brushOverlayBtn.classList.toggle("active", overlayVisible);
+    brushOverlayBtn.textContent = overlayVisible ? "Mask On" : "Mask Off";
+    brushOverlayBtn.setAttribute("aria-pressed", String(overlayVisible));
+
+    const layer = findMaskLayer(activeMaskLayerId);
+    const hasTarget = Boolean(layer || (activeCategory === "brush" && maskHasStrokes));
+    maskTargetStrip.hidden = !hasTarget;
+    if (hasTarget) {
+      const label = layer
+        ? `${layer.name}${layer.coveragePct ? ` (${layer.coveragePct}%)` : ""}`
+        : "New Brush Mask";
+      maskTargetLabel.textContent = `Target: ${label}`;
+      maskTargetOverlayBtn.textContent = overlayVisible ? "Hide" : "Show";
+      aiChatInput.placeholder = "Describe edit for masked area… e.g. brighten face";
+    } else {
+      aiChatInput.placeholder = "Ask for an edit… e.g. recover sky, warmer";
+    }
+  }
+
+  function stampBrush(x, y) {
+    const radius = Math.max(2, (brushSizePct / 100) * Math.min(maskCanvas.width, maskCanvas.height) * 0.5);
+    const feather = brushFeatherPct / 100;
+    const innerR = Math.max(0, radius * (1 - feather * 0.92));
+
+    maskCtx.save();
+    maskCtx.globalCompositeOperation = brushMode === "erase" ? "destination-out" : "source-over";
+    const grad = maskCtx.createRadialGradient(x, y, innerR, x, y, radius);
+    if (brushMode === "erase") {
+      grad.addColorStop(0, "rgba(0,0,0,1)");
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+    } else {
+      grad.addColorStop(0, "rgba(255,42,42,1)");
+      grad.addColorStop(1, "rgba(255,42,42,0)");
+    }
+    maskCtx.fillStyle = grad;
+    maskCtx.beginPath();
+    maskCtx.arc(x, y, radius, 0, Math.PI * 2);
+    maskCtx.fill();
+    maskCtx.restore();
+  }
+
+  function pointerToMaskCoords(e) {
+    const rect = imageStage.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+    const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+    return {
+      x: nx * maskCanvas.width,
+      y: ny * maskCanvas.height,
+      localX: e.clientX - rect.left,
+      localY: e.clientY - rect.top,
+      rectW: rect.width,
+      rectH: rect.height,
+    };
+  }
+
+  function updateBrushCursor(e) {
+    if (activeCategory !== "brush" || e.pointerType === "touch") {
+      brushCursor.hidden = true;
+      return;
+    }
+    const pt = pointerToMaskCoords(e);
+    const diam = Math.max(6, (brushSizePct / 100) * Math.min(pt.rectW, pt.rectH));
+    brushCursor.style.width = `${diam}px`;
+    brushCursor.style.height = `${diam}px`;
+    brushCursor.style.left = `${pt.localX}px`;
+    brushCursor.style.top = `${pt.localY}px`;
+    brushCursor.hidden = false;
+  }
+
+  function hasAnyPaintedPixel() {
+    if (!maskCanvas.width || !maskCanvas.height) return false;
+    const data = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height).data;
+    for (let i = 3; i < data.length; i += 16) {
+      if (data[i] > 8) return true;
+    }
+    return false;
+  }
+
+  async function syncActiveMaskToServer() {
+    if (!imageMeta) return null;
+    ensureMaskCanvasSize();
+
+    let layer = findMaskLayer(activeMaskLayerId);
+    if (!maskHasStrokes && !hasAnyPaintedPixel()) {
+      return layer;
+    }
+    if (layer && !maskDirty && layer.maskId) {
+      return layer;
+    }
+
+    const maskDataUrl = maskCanvas.toDataURL("image/png");
+
+    if (layer && layer.maskId) {
+      const resp = await fetch(`/api/masks/${layer.maskId}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mask_png_b64: maskDataUrl }),
+      });
+      if (!resp.ok) {
+        const err = await resp.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to update brush mask.");
+      }
+      const payload = await resp.json();
+      layer.coveragePct = payload.coverage_pct;
+      layer.feather = brushFeatherPct;
+      layer.maskDataUrl = maskDataUrl;
+      maskDirty = false;
+      updateMaskOverlayUI();
+      updateIndicators();
+      return layer;
+    }
+
+    const resp = await fetch("/api/masks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image_id: imageMeta.image_id, mask_png_b64: maskDataUrl }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || "Failed to save brush mask.");
+    }
+    const payload = await resp.json();
+    maskCounter += 1;
+    layer = {
+      id: `mask-${Date.now()}`,
+      type: "mask",
+      enabled: true,
+      name: `Brush Mask ${maskCounter}`,
+      maskId: payload.mask_id,
+      feather: brushFeatherPct,
+      coveragePct: payload.coverage_pct,
+      maskDataUrl,
+      changes: [],
+      explanation: "",
+    };
+    editStack.push(layer);
+    activeMaskLayerId = layer.id;
+    maskDirty = false;
+    updateMaskOverlayUI();
+    updateIndicators();
+    return layer;
+  }
+
+  function startNewMask() {
+    activeMaskLayerId = null;
+    clearMaskCanvas();
+    maskDirty = false;
+    overlayVisible = true;
+    updateMaskOverlayUI();
+  }
+
+  async function openMaskForModify(layer) {
+    activeMaskLayerId = layer.id;
+    brushFeatherPct = Number(layer.feather ?? 50);
+    brushFeatherSlider.value = String(brushFeatherPct);
+    brushFeatherValue.textContent = `${Math.round(brushFeatherPct)}%`;
+    overlayVisible = true;
+    editsBackdrop.hidden = true;
+    selectCategory("brush");
+    await restoreMaskCanvas(layer.maskDataUrl);
+    updateMaskOverlayUI();
+  }
+
+  // ---- Stage Sizing ----
   function syncStageSize() {
     if (!imageMeta || !previewImg.naturalWidth || !previewImg.naturalHeight) return;
     const rect = viewer.getBoundingClientRect();
@@ -340,6 +629,7 @@
     }
     imageStage.style.width = `${Math.floor(stageW)}px`;
     imageStage.style.height = `${Math.floor(stageH)}px`;
+    ensureMaskCanvasSize();
   }
 
   function updateDisplayedImage() {
@@ -373,6 +663,9 @@
       const c = findManualStep("crop");
       return Boolean(c && c.enabled && !isDefaultCrop(c.params));
     }
+    if (toolKey === "brush") {
+      return editStack.some((s) => s.type === "mask" && s.enabled);
+    }
     const val = getEffectiveScalar(toolKey);
     const eps = toolKey === "exposure" ? 1e-3 : 0.05;
     return Math.abs(val) >= eps;
@@ -391,13 +684,14 @@
       tab.querySelector(".cat-dot").hidden = !hasAny;
     });
 
-    if (activeCategory !== "crop") {
+    if (activeCategory !== "crop" && activeCategory !== "brush") {
       toolStrip.querySelectorAll(".tool-chip").forEach((chip) => {
         chip.classList.toggle("modified", isToolModified(chip.dataset.tool));
       });
     }
 
     updateMetaStrip();
+    updateMaskOverlayUI();
     if (!editsBackdrop.hidden) renderEditsList();
   }
 
@@ -416,8 +710,9 @@
     if (!imageMeta) return;
     const includeCrop = activeCategory !== "crop";
     const edits = getSerializedEdits({ includeCrop });
+    const maskLayers = includeCrop ? getSerializedMaskLayers() : [];
 
-    if (edits.length === 0) {
+    if (edits.length === 0 && maskLayers.length === 0) {
       if (renderAbort) renderAbort.abort();
       renderIndicator.hidden = true;
       revokeUrl(renderedBlobUrl);
@@ -436,7 +731,11 @@
       const resp = await fetch("/api/render", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image_id: imageMeta.image_id, edits }),
+        body: JSON.stringify({
+          image_id: imageMeta.image_id,
+          edits,
+          mask_layers: maskLayers,
+        }),
         signal: controller.signal,
       });
 
@@ -473,7 +772,7 @@
 
   // ---- UI Sync ----
   function renderToolStrip() {
-    if (activeCategory === "crop") return;
+    if (activeCategory === "crop" || activeCategory === "brush") return;
     const list = CATEGORIES[activeCategory];
     toolStrip.innerHTML = "";
     list.forEach((toolKey) => {
@@ -491,7 +790,7 @@
 
   function syncActiveSlider() {
     const spec = TOOLS[activeTool];
-    if (!spec || activeCategory === "crop") return;
+    if (!spec || activeCategory === "crop" || activeCategory === "brush") return;
     const val = getEffectiveScalar(activeTool);
     sliderLabel.textContent = spec.label;
     activeSlider.min = String(spec.min);
@@ -527,16 +826,21 @@
       tab.classList.toggle("active", tab.dataset.cat === cat);
     });
 
+    sliderPanel.hidden = cat === "crop" || cat === "brush";
+    cropPanel.hidden = cat !== "crop";
+    cropOverlay.hidden = cat !== "crop";
+    brushPanel.hidden = cat !== "brush";
+    imageStage.classList.toggle("painting", cat === "brush");
+    if (cat !== "brush") brushCursor.hidden = true;
+
     if (cat === "crop") {
-      sliderPanel.hidden = true;
-      cropPanel.hidden = false;
       syncCropControls();
-      cropOverlay.hidden = false;
       scheduleRender(true);
+    } else if (cat === "brush") {
+      ensureMaskCanvasSize();
+      overlayVisible = true;
+      if (wasCrop) scheduleRender(true);
     } else {
-      cropPanel.hidden = true;
-      cropOverlay.hidden = true;
-      sliderPanel.hidden = false;
       if (preferredTool && CATEGORIES[cat].includes(preferredTool)) {
         activeTool = preferredTool;
       } else if (!CATEGORIES[cat].includes(activeTool)) {
@@ -546,6 +850,8 @@
       syncActiveSlider();
       if (wasCrop) scheduleRender(true);
     }
+
+    updateMaskOverlayUI();
     syncStageSize();
   }
 
@@ -557,7 +863,6 @@
   function commitScalarEdit(type, val, immediate = false) {
     const eps = type === "exposure" ? 1e-3 : 0.05;
     const hasAiForTool = lastAiIndexForSlider(type) !== -1;
-
     if (Math.abs(val) < eps && !hasAiForTool) {
       removeStepByType(type);
     } else {
@@ -573,20 +878,24 @@
     if (editStack.length === 0) {
       const empty = document.createElement("div");
       empty.className = "edits-empty";
-      empty.textContent = "No edits yet — adjust a slider or use the chat bar below.";
+      empty.textContent = "No edits yet — adjust a slider, paint a mask, or use the chat bar.";
       editsList.appendChild(empty);
       return;
     }
 
     editStack.forEach((step) => {
       const isAi = step.type === "ai";
+      const isMask = step.type === "mask";
       const row = document.createElement("div");
-      row.className = `edit-row${isAi ? " ai-row" : ""}${step.enabled ? "" : " disabled"}`;
+      row.className = `edit-row${isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${step.enabled ? "" : " disabled"}`;
 
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = `toggle-switch${step.enabled ? " on" : ""}`;
-      toggle.setAttribute("aria-label", isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`);
+      toggle.setAttribute(
+        "aria-label",
+        isMask ? `Toggle ${step.name}` : isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`
+      );
       toggle.setAttribute("aria-pressed", String(step.enabled));
       toggle.addEventListener("click", () => {
         step.enabled = !step.enabled;
@@ -596,7 +905,49 @@
         scheduleRender(true);
       });
 
-      if (isAi) {
+      if (isMask) {
+        const body = document.createElement("div");
+        body.className = "edit-row-ai-body";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "edit-row-ai-title";
+        const tag = document.createElement("span");
+        tag.className = "mask-tag";
+        tag.textContent = "MASK";
+        const nameEl = document.createElement("span");
+        nameEl.className = "edit-row-ai-prompt";
+        nameEl.textContent = step.name;
+        titleRow.append(tag, nameEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "edit-row-ai-expl";
+        const parts = [`${step.coveragePct ?? 0}% area`, `Feather ${Math.round(step.feather || 0)}%`];
+        if (step.explanation) parts.push(step.explanation);
+        metaEl.textContent = parts.join(" · ");
+
+        body.append(titleRow, metaEl);
+
+        if (Array.isArray(step.changes) && step.changes.length > 0) {
+          const pills = document.createElement("div");
+          pills.className = "ai-pills";
+          step.changes.forEach((chg) => {
+            const pill = document.createElement("span");
+            pill.className = "mask-pill";
+            pill.textContent = `${chg.label} ${chg.formatted}`;
+            pills.appendChild(pill);
+          });
+          body.appendChild(pills);
+        }
+
+        const modBtn = document.createElement("button");
+        modBtn.type = "button";
+        modBtn.className = "mask-modify-btn";
+        modBtn.textContent = "Modify";
+        modBtn.addEventListener("click", () => openMaskForModify(step));
+        body.appendChild(modBtn);
+
+        row.append(toggle, body);
+      } else if (isAi) {
         const body = document.createElement("div");
         body.className = "edit-row-ai-body";
 
@@ -649,8 +1000,16 @@
       del.type = "button";
       del.className = "edit-row-del";
       del.innerHTML = "&times;";
-      del.setAttribute("aria-label", isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`);
-      del.addEventListener("click", () => {
+      del.setAttribute("aria-label", isMask ? `Delete ${step.name}` : isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`);
+      del.addEventListener("click", async () => {
+        if (isMask && step.maskId) {
+          fetch(`/api/masks/${step.maskId}`, { method: "DELETE" }).catch(() => {});
+          if (activeMaskLayerId === step.id) {
+            activeMaskLayerId = null;
+            clearMaskCanvas();
+            maskDirty = false;
+          }
+        }
         removeStepById(step.id);
         syncActiveSlider();
         if (activeCategory === "crop") syncCropControls();
@@ -663,7 +1022,7 @@
     });
   }
 
-  // ---- Plain-English AI Chat Submission ----
+  // ---- Plain-English AI Chat Submission (Global OR Masked) ----
   async function submitAiPrompt(e) {
     e.preventDefault();
     if (!imageMeta || isAiBusy) return;
@@ -674,6 +1033,12 @@
     setAiBusy(true);
 
     try {
+      let targetLayer = findMaskLayer(activeMaskLayerId);
+      if ((activeCategory === "brush" && (maskHasStrokes || hasAnyPaintedPixel())) || (targetLayer && maskDirty)) {
+        targetLayer = await syncActiveMaskToServer();
+      }
+
+      const isMasked = Boolean(targetLayer && targetLayer.maskId);
       const resp = await fetch("/api/ai-edit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -681,7 +1046,10 @@
           image_id: imageMeta.image_id,
           prompt,
           edits: getSerializedEdits({ includeCrop: true }),
-          current_values: getAllEffectiveValues(),
+          mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
+          current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
+          active_mask_id: isMasked ? targetLayer.maskId : null,
+          active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
         }),
       });
 
@@ -694,14 +1062,30 @@
       const explanation = payload.explanation || "Done.";
 
       if (changes.length > 0) {
-        editStack.push({
-          id: `ai-${Date.now()}`,
-          type: "ai",
-          enabled: true,
-          prompt,
-          explanation,
-          changes,
-        });
+        if (isMasked && targetLayer) {
+          // Merge returned slider updates into this Brush Mask layer
+          const merged = new Map((targetLayer.changes || []).map((c) => [c.slider, c]));
+          changes.forEach((c) => merged.set(c.slider, c));
+          targetLayer.changes = Array.from(merged.values());
+          targetLayer.explanation = explanation;
+          targetLayer.enabled = true;
+          if (!targetLayer.name.includes("—")) {
+            const snippet = prompt.length > 26 ? `${prompt.slice(0, 26)}…` : prompt;
+            targetLayer.name = `${targetLayer.name} — ${snippet}`;
+          }
+          // Auto-hide red overlay so user immediately inspects the blended result.
+          overlayVisible = false;
+        } else {
+          editStack.push({
+            id: `ai-${Date.now()}`,
+            type: "ai",
+            enabled: true,
+            prompt,
+            explanation,
+            changes,
+          });
+        }
+
         syncActiveSlider();
         if (activeCategory === "crop") syncCropControls();
         updateIndicators();
@@ -751,12 +1135,7 @@
     } else {
       h = frameRatio / targetRatio;
     }
-    draftCrop = {
-      x: (1 - w) / 2,
-      y: (1 - h) / 2,
-      w,
-      h,
-    };
+    draftCrop = { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
     upsertManualStep("crop", { ...draftCrop, aspect: ratioKey });
     updateCropBoxUI();
     updateIndicators();
@@ -802,22 +1181,16 @@
       let top = sb.y;
       let right = sb.x + sb.w;
       let bottom = sb.y + sb.h;
-
       if (cropDrag.handle.includes("w")) left = Math.max(0, Math.min(right - MIN_CROP, sb.x + dx));
       if (cropDrag.handle.includes("e")) right = Math.min(1, Math.max(left + MIN_CROP, sb.x + sb.w + dx));
       if (cropDrag.handle.includes("n")) top = Math.max(0, Math.min(bottom - MIN_CROP, sb.y + dy));
       if (cropDrag.handle.includes("s")) bottom = Math.min(1, Math.max(top + MIN_CROP, sb.y + sb.h + dy));
-
       w = right - left;
       h = bottom - top;
-
       if (cropDrag.normAspect) {
         const na = cropDrag.normAspect;
-        if (w / h > na) {
-          w = h * na;
-        } else {
-          h = w / na;
-        }
+        if (w / h > na) w = h * na;
+        else h = w / na;
         w = Math.max(MIN_CROP, w);
         h = Math.max(MIN_CROP, h);
         if (cropDrag.handle.includes("w")) left = Math.max(0, right - w);
@@ -827,7 +1200,6 @@
         w = right - left;
         h = bottom - top;
       }
-
       x = left;
       y = top;
     }
@@ -853,25 +1225,84 @@
   cropBox.addEventListener("pointerup", finishCropDrag);
   cropBox.addEventListener("pointercancel", finishCropDrag);
 
-  // ---- Press-and-Hold Compare with Original ----
-  function startCompare(e) {
-    if (!imageMeta || activeCategory === "crop" || isUploading) return;
+  // ---- Stage Pointer Events (Brush Painting OR Press-and-Hold Compare) ----
+  imageStage.addEventListener("pointerdown", (e) => {
+    if (!imageMeta || isUploading || activeCategory === "crop") return;
+
+    if (activeCategory === "brush") {
+      e.preventDefault();
+      ensureMaskCanvasSize();
+      overlayVisible = true;
+      maskCanvas.hidden = false;
+      isPainting = true;
+      const pt = pointerToMaskCoords(e);
+      lastPaintPt = { x: pt.x, y: pt.y };
+      stampBrush(pt.x, pt.y);
+      maskHasStrokes = true;
+      maskDirty = true;
+      imageStage.setPointerCapture(e.pointerId);
+      updateBrushCursor(e);
+      updateMaskOverlayUI();
+      return;
+    }
+
     if (editStack.filter((s) => s.enabled).length === 0) return;
     e.preventDefault();
     isComparing = true;
     updateDisplayedImage();
+  });
+
+  imageStage.addEventListener("pointermove", (e) => {
+    if (activeCategory === "brush") {
+      updateBrushCursor(e);
+      if (!isPainting) return;
+      e.preventDefault();
+      const pt = pointerToMaskCoords(e);
+      const dist = Math.hypot(pt.x - lastPaintPt.x, pt.y - lastPaintPt.y);
+      const stepPx = Math.max(
+        2,
+        ((brushSizePct / 100) * Math.min(maskCanvas.width, maskCanvas.height)) * 0.14
+      );
+      const steps = Math.max(1, Math.ceil(dist / stepPx));
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps;
+        stampBrush(
+          lastPaintPt.x + (pt.x - lastPaintPt.x) * t,
+          lastPaintPt.y + (pt.y - lastPaintPt.y) * t
+        );
+      }
+      lastPaintPt = { x: pt.x, y: pt.y };
+      maskDirty = true;
+    }
+  });
+
+  function stopStagePointer() {
+    if (isPainting) {
+      isPainting = false;
+      lastPaintPt = null;
+      syncActiveMaskToServer()
+        .then((layer) => {
+          if (layer && layer.changes && layer.changes.length > 0) {
+            scheduleRender(true);
+          }
+        })
+        .catch((err) => showError(err instanceof Error ? err.message : "Could not save mask."));
+    }
+    if (isComparing) {
+      isComparing = false;
+      updateDisplayedImage();
+    }
   }
 
-  function stopCompare() {
-    if (!isComparing) return;
-    isComparing = false;
-    updateDisplayedImage();
-  }
-
-  imageStage.addEventListener("pointerdown", startCompare);
-  imageStage.addEventListener("pointerup", stopCompare);
-  imageStage.addEventListener("pointercancel", stopCompare);
-  imageStage.addEventListener("pointerleave", stopCompare);
+  imageStage.addEventListener("pointerup", stopStagePointer);
+  imageStage.addEventListener("pointercancel", stopStagePointer);
+  imageStage.addEventListener("pointerleave", () => {
+    brushCursor.hidden = true;
+    if (isComparing) {
+      isComparing = false;
+      updateDisplayedImage();
+    }
+  });
   imageStage.addEventListener("contextmenu", (e) => e.preventDefault());
 
   // ---- Upload Flow ----
@@ -910,6 +1341,11 @@
       originalBlobUrl = URL.createObjectURL(prevBlob);
       renderedBlobUrl = null;
       editStack = [];
+      maskCounter = 0;
+      activeMaskLayerId = null;
+      maskHasStrokes = false;
+      maskDirty = false;
+      overlayVisible = true;
       draftCrop = { ...DEFAULT_CROP };
       selectedAspect = "original";
       isComparing = false;
@@ -926,6 +1362,10 @@
       editsBtn.disabled = false;
       exportBtn.disabled = false;
 
+      ensureMaskCanvasSize();
+      clearMaskCanvas();
+      maskDirty = false;
+
       selectCategory("light", "exposure");
       updateIndicators();
       syncStageSize();
@@ -941,7 +1381,7 @@
     if (!imageMeta) return;
     const out = computePostGeometryDims();
     const activeCount = editStack.filter((s) => s.enabled).length;
-    exportMeta.textContent = `${imageMeta.filename} → ${out.w}×${out.h} px (${activeCount} active edit${activeCount === 1 ? "" : "s"})`;
+    exportMeta.textContent = `${imageMeta.filename} → ${out.w}×${out.h} px (${activeCount} active layer${activeCount === 1 ? "" : "s"})`;
     exportError.hidden = true;
     exportStatus.hidden = true;
     exportBackdrop.hidden = false;
@@ -954,8 +1394,8 @@
     exportStatus.hidden = false;
     exportStatusText.textContent =
       format === "tiff"
-        ? "Applying stack to 16-bit RAW & encoding TIFF…"
-        : "Applying stack to full-resolution RAW & encoding JPEG 95%…";
+        ? "Applying stack & masks to 16-bit RAW & encoding TIFF…"
+        : "Applying stack & masks to full-resolution RAW & encoding JPEG 95%…";
     exportJpegBtn.disabled = true;
     exportTiffBtn.disabled = true;
 
@@ -966,6 +1406,7 @@
         body: JSON.stringify({
           image_id: imageMeta.image_id,
           edits: getSerializedEdits({ includeCrop: true }),
+          mask_layers: getSerializedMaskLayers(),
           format,
         }),
       });
@@ -1014,6 +1455,7 @@
     if (file) handleFile(file);
   });
 
+  // Standard slider events
   activeSlider.addEventListener("input", () => {
     const val = parseFloat(activeSlider.value);
     const spec = TOOLS[activeTool];
@@ -1021,11 +1463,9 @@
     sliderResetHint.hidden = Math.abs(val) < 1e-4;
     commitScalarEdit(activeTool, val, false);
   });
-
   activeSlider.addEventListener("change", () => {
     commitScalarEdit(activeTool, parseFloat(activeSlider.value), true);
   });
-
   sliderLabelBtn.addEventListener("dblclick", () => {
     activeSlider.value = "0";
     sliderValue.textContent = TOOLS[activeTool].fmt(0);
@@ -1033,16 +1473,15 @@
     commitScalarEdit(activeTool, 0, true);
   });
 
+  // Straighten slider
   straightenSlider.addEventListener("input", () => {
     const val = parseFloat(straightenSlider.value);
     straightenValue.textContent = TOOLS.straighten.fmt(val);
     commitScalarEdit("straighten", val, false);
   });
-
   straightenSlider.addEventListener("change", () => {
     commitScalarEdit("straighten", parseFloat(straightenSlider.value), true);
   });
-
   straightenLabelBtn.addEventListener("dblclick", () => {
     straightenSlider.value = "0";
     straightenValue.textContent = TOOLS.straighten.fmt(0);
@@ -1052,7 +1491,6 @@
   aspectChips.forEach((chip) => {
     chip.addEventListener("click", () => applyAspectToBox(chip.dataset.aspect));
   });
-
   cropResetBtn.addEventListener("click", () => {
     removeStepByType("crop");
     removeStepByType("straighten");
@@ -1060,15 +1498,82 @@
     updateIndicators();
     scheduleRender(true);
   });
+  cropDoneBtn.addEventListener("click", () => selectCategory("light", "exposure"));
 
-  cropDoneBtn.addEventListener("click", () => {
-    selectCategory("light", "exposure");
+  // Brush panel events
+  brushSizeSlider.addEventListener("input", () => {
+    brushSizePct = parseInt(brushSizeSlider.value, 10);
+    brushSizeValue.textContent = `${brushSizePct}%`;
+  });
+  brushFeatherSlider.addEventListener("input", () => {
+    brushFeatherPct = parseInt(brushFeatherSlider.value, 10);
+    brushFeatherValue.textContent = `${brushFeatherPct}%`;
+    const layer = findMaskLayer(activeMaskLayerId);
+    if (layer) {
+      layer.feather = brushFeatherPct;
+      if (layer.changes && layer.changes.length > 0) scheduleRender(false);
+    }
+  });
+  brushFeatherSlider.addEventListener("change", () => {
+    const layer = findMaskLayer(activeMaskLayerId);
+    if (layer && layer.changes && layer.changes.length > 0) scheduleRender(true);
+  });
+  brushPaintBtn.addEventListener("click", () => {
+    brushMode = "paint";
+    brushPaintBtn.classList.add("active");
+    brushEraseBtn.classList.remove("active");
+  });
+  brushEraseBtn.addEventListener("click", () => {
+    brushMode = "erase";
+    brushEraseBtn.classList.add("active");
+    brushPaintBtn.classList.remove("active");
+  });
+  brushOverlayBtn.addEventListener("click", () => {
+    overlayVisible = !overlayVisible;
+    updateMaskOverlayUI();
+  });
+  brushNewBtn.addEventListener("click", startNewMask);
+  brushClearBtn.addEventListener("click", async () => {
+    clearMaskCanvas();
+    const layer = findMaskLayer(activeMaskLayerId);
+    if (layer && layer.maskId) {
+      try {
+        await syncActiveMaskToServer();
+        scheduleRender(true);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : "Could not clear mask.");
+      }
+    }
+    updateMaskOverlayUI();
+  });
+  brushDoneBtn.addEventListener("click", async () => {
+    try {
+      if (maskHasStrokes || hasAnyPaintedPixel()) {
+        await syncActiveMaskToServer();
+      }
+      selectCategory("light", "exposure");
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Could not save brush mask.");
+    }
   });
 
+  // Mask target strip above chat bar
+  maskTargetOverlayBtn.addEventListener("click", () => {
+    overlayVisible = !overlayVisible;
+    updateMaskOverlayUI();
+  });
+  maskTargetClearBtn.addEventListener("click", () => {
+    activeMaskLayerId = null;
+    overlayVisible = false;
+    updateMaskOverlayUI();
+  });
+
+  // Category tabs
   catTabs.forEach((tab) => {
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
   });
 
+  // View Edits drawer
   editsBtn.addEventListener("click", () => {
     renderEditsList();
     editsBackdrop.hidden = false;
@@ -1077,9 +1582,16 @@
   editsBackdrop.addEventListener("click", (e) => {
     if (e.target === editsBackdrop) editsBackdrop.hidden = true;
   });
-
   resetAllBtn.addEventListener("click", () => {
+    editStack.forEach((s) => {
+      if (s.type === "mask" && s.maskId) {
+        fetch(`/api/masks/${s.maskId}`, { method: "DELETE" }).catch(() => {});
+      }
+    });
     editStack = [];
+    activeMaskLayerId = null;
+    clearMaskCanvas();
+    maskDirty = false;
     hideAiResponse();
     syncActiveSlider();
     syncCropControls();
@@ -1087,6 +1599,7 @@
     scheduleRender(true);
   });
 
+  // Export sheet
   exportBtn.addEventListener("click", openExportSheet);
   exportCloseBtn.addEventListener("click", () => { exportBackdrop.hidden = true; });
   exportBackdrop.addEventListener("click", (e) => {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import threading
 import time
@@ -10,14 +11,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+import cv2
 import numpy as np
 import rawpy
 from PIL import Image, ImageOps
 
 from backend.edit_pipeline import (
-    apply_edit_stack,
+    apply_full_pipeline,
     encode_export_jpeg,
     encode_export_tiff16,
+    encode_mask_overlay_jpeg,
     encode_preview_jpeg,
     has_geometry_edits,
     linear_to_srgb,
@@ -200,7 +203,84 @@ class ImageCache:
             return self._current is not None
 
 
+class MaskStore:
+    """Thread-safe in-memory store for 0-255 uint8 brush masks tied to active image."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._masks: dict[str, tuple[str, np.ndarray]] = {}
+
+    def create(self, image_id: str, mask_u8: np.ndarray) -> str:
+        mask_id = f"m-{uuid.uuid4().hex[:16]}"
+        with self._lock:
+            self._masks[mask_id] = (image_id, np.ascontiguousarray(mask_u8, dtype=np.uint8))
+        return mask_id
+
+    def update(self, mask_id: str, mask_u8: np.ndarray) -> bool:
+        with self._lock:
+            entry = self._masks.get(mask_id)
+            if entry is None:
+                return False
+            self._masks[mask_id] = (entry[0], np.ascontiguousarray(mask_u8, dtype=np.uint8))
+            return True
+
+    def get(self, mask_id: str, image_id: str | None = None) -> Optional[np.ndarray]:
+        with self._lock:
+            entry = self._masks.get(mask_id)
+            if entry is None:
+                return None
+            if image_id is not None and entry[0] != image_id:
+                return None
+            return entry[1]
+
+    def delete(self, mask_id: str) -> bool:
+        with self._lock:
+            return self._masks.pop(mask_id, None) is not None
+
+    def clear_all(self) -> None:
+        with self._lock:
+            self._masks.clear()
+
+
+def decode_mask_png(mask_png_b64: str) -> tuple[np.ndarray, float]:
+    """Decode base64 PNG (grayscale/RGBA/RGB) into a 0-255 uint8 mask and coverage %."""
+    raw_b64 = (mask_png_b64 or "").strip()
+    if "," in raw_b64 and raw_b64.startswith("data:"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    if not raw_b64:
+        raise ImageDecodeError("Mask PNG payload is empty.")
+
+    try:
+        png_bytes = base64.b64decode(raw_b64, validate=False)
+    except Exception as exc:
+        raise ImageDecodeError(f"Invalid base64 mask payload: {exc}") from exc
+
+    arr = np.frombuffer(png_bytes, dtype=np.uint8)
+    decoded = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
+    if decoded is None:
+        raise ImageDecodeError("Failed to decode mask PNG.")
+
+    if decoded.ndim == 2:
+        mask_u8 = decoded
+    elif decoded.ndim == 3 and decoded.shape[2] == 4:
+        # HTML5 canvas masks commonly store opacity in alpha channel.
+        alpha_ch = decoded[:, :, 3]
+        if int(alpha_ch.min()) == 255 and int(decoded[:, :, 0].min()) < 255:
+            mask_u8 = cv2.cvtColor(decoded[:, :, :3], cv2.COLOR_BGR2GRAY)
+        else:
+            mask_u8 = alpha_ch
+    elif decoded.ndim == 3 and decoded.shape[2] == 3:
+        mask_u8 = cv2.cvtColor(decoded, cv2.COLOR_BGR2GRAY)
+    else:
+        raise ImageDecodeError(f"Unexpected mask shape: {decoded.shape}")
+
+    mask_u8 = np.ascontiguousarray(mask_u8, dtype=np.uint8)
+    coverage_pct = round(float(np.count_nonzero(mask_u8 > 8)) * 100.0 / max(1, mask_u8.size), 1)
+    return mask_u8, coverage_pct
+
+
 cache = ImageCache()
+masks = MaskStore()
 
 
 def decode_and_cache(filename: str, data: bytes) -> CachedImage:
@@ -244,20 +324,43 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
         memory_mb=memory_mb,
         decode_ms=elapsed_ms,
     )
+    masks.clear_all()
     cache.set(cached)
     return cached
 
 
+def _resolve_mask_layers(
+    image_id: str, mask_layers: Iterable[dict[str, Any]]
+) -> list[tuple[np.ndarray, list[dict[str, Any]], float]]:
+    """Resolve enabled mask layer dicts into (mask_u8, edits, feather) tuples."""
+    resolved: list[tuple[np.ndarray, list[dict[str, Any]], float]] = []
+    for layer in mask_layers:
+        if not layer.get("enabled", True):
+            continue
+        mask_id = layer.get("mask_id")
+        if not mask_id:
+            continue
+        mask_u8 = masks.get(mask_id, image_id=image_id)
+        if mask_u8 is None:
+            continue
+        layer_edits = list(layer.get("edits") or [])
+        feather = float(layer.get("feather", 0.0))
+        resolved.append((mask_u8, layer_edits, feather))
+    return resolved
+
+
 def render_preview(
-    cached: CachedImage, edits: Iterable[dict[str, Any]]
+    cached: CachedImage,
+    edits: Iterable[dict[str, Any]],
+    mask_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, int, int, int]:
-    """Apply edit stack to cached 1200px preview base and return (jpeg, w, h, ms)."""
+    """Apply global edits and mask layers to 1200px preview base."""
     edits_list = list(edits)
+    resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     start = time.perf_counter()
 
-    edited = apply_edit_stack(cached.preview_base, edits_list)
+    edited = apply_full_pipeline(cached.preview_base, edits_list, resolved_masks)
     if has_geometry_edits(edits_list):
-        # Ensure tight crops stay clean and never exceed preview cap.
         edited = _downsample_linear_f32(edited, MAX_PREVIEW_EDGE)
 
     jpeg_bytes = encode_preview_jpeg(edited)
@@ -266,25 +369,42 @@ def render_preview(
     return jpeg_bytes, out_w, out_h, elapsed_ms
 
 
-def render_ai_preview_jpeg(
+def render_ai_preview_jpegs(
     cached: CachedImage,
     edits: Iterable[dict[str, Any]],
+    mask_layers: Iterable[dict[str, Any]] = (),
+    active_mask_id: str | None = None,
+    active_mask_feather: float = 0.0,
     max_edge: int = 1024,
     quality: int = 75,
-) -> bytes:
-    """Render a compact <=1024px JPEG of the current edited state for Gemini."""
-    edited = apply_edit_stack(cached.preview_base, list(edits))
+) -> tuple[bytes, Optional[bytes]]:
+    """Render clean <=1024px preview and optional red-overlay mask preview for Gemini."""
+    resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
+    edited = apply_full_pipeline(cached.preview_base, list(edits), resolved_masks)
     compact = _downsample_linear_f32(edited, max_edge)
-    return encode_preview_jpeg(compact, quality=quality)
+    clean_jpeg = encode_preview_jpeg(compact, quality=quality)
+
+    overlay_jpeg: Optional[bytes] = None
+    if active_mask_id:
+        active_mask = masks.get(active_mask_id, image_id=cached.image_id)
+        if active_mask is not None:
+            overlay_jpeg = encode_mask_overlay_jpeg(
+                compact, active_mask, feather=active_mask_feather, quality=quality
+            )
+    return clean_jpeg, overlay_jpeg
 
 
 def export_full_resolution(
-    cached: CachedImage, edits: Iterable[dict[str, Any]], fmt: str
+    cached: CachedImage,
+    edits: Iterable[dict[str, Any]],
+    fmt: str,
+    mask_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, str, str, int, int, int]:
-    """Apply edit stack to cached full-resolution 16-bit array and encode export."""
+    """Apply global edits and mask layers to full-resolution 16-bit array and encode."""
+    resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     start = time.perf_counter()
     full_f32 = cached.full_image.astype(np.float32) / 65535.0
-    edited = apply_edit_stack(full_f32, edits)
+    edited = apply_full_pipeline(full_f32, edits, resolved_masks)
     del full_f32
 
     out_h, out_w = edited.shape[:2]
