@@ -16,6 +16,7 @@ python-multipart==0.0.37
 PyYAML==6.0.5
 rawpy==0.28.0
 starlette==1.11.2
+tifffile==2026.12.12
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.58.0

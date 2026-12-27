@@ -1,4 +1,4 @@
-"""Pure mathematical image decoding, 16-bit caching, and preview generation."""
+"""Pure mathematical image decoding, 16-bit caching, and preview/export rendering."""
 
 from __future__ import annotations
 
@@ -8,18 +8,27 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Iterable, Optional
 
 import numpy as np
 import rawpy
 from PIL import Image, ImageOps
+
+from backend.edit_pipeline import (
+    apply_edit_stack,
+    encode_export_jpeg,
+    encode_export_tiff16,
+    encode_preview_jpeg,
+    has_geometry_edits,
+    linear_to_srgb,
+)
 
 RAW_EXTENSIONS = frozenset({".cr3", ".dng", ".arw", ".nef"})
 JPEG_EXTENSIONS = frozenset({".jpg", ".jpeg"})
 SUPPORTED_EXTENSIONS = RAW_EXTENSIONS | JPEG_EXTENSIONS
 
 MAX_PREVIEW_EDGE = 1200
-PREVIEW_JPEG_QUALITY = 90
+ORIGINAL_PREVIEW_JPEG_QUALITY = 90
 
 
 class UnsupportedFormatError(ValueError):
@@ -51,12 +60,6 @@ def srgb_to_linear(arr: np.ndarray) -> np.ndarray:
     """Exact IEC 61966-2-1 inverse sRGB transfer function on [0, 1] float32."""
     x = np.clip(arr, 0.0, 1.0)
     return np.where(x <= 0.04045, x / 12.92, np.power((x + 0.055) / 1.055, 2.4))
-
-
-def linear_to_srgb(arr: np.ndarray) -> np.ndarray:
-    """Exact IEC 61966-2-1 forward sRGB transfer function on [0, 1] float32."""
-    x = np.clip(arr, 0.0, 1.0)
-    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1.0 / 2.4) - 0.055)
 
 
 def _decode_raw_to_linear16(data: bytes) -> np.ndarray:
@@ -94,17 +97,28 @@ def _compute_preview_size(width: int, height: int, max_edge: int) -> tuple[int, 
     return new_w, new_h
 
 
-def _render_preview_jpeg(
-    linear16: np.ndarray,
-    max_edge: int = MAX_PREVIEW_EDGE,
-    quality: int = PREVIEW_JPEG_QUALITY,
-) -> tuple[bytes, int, int]:
-    """Downsample linear 16-bit RGB in floating point, apply sRGB OETF, encode JPEG."""
+def _downsample_linear_f32(linear_f32: np.ndarray, max_edge: int) -> np.ndarray:
+    """Downsample float32 linear RGB per channel with LANCZOS (never upscales)."""
+    height, width = linear_f32.shape[:2]
+    preview_w, preview_h = _compute_preview_size(width, height, max_edge)
+    if (preview_w, preview_h) == (width, height):
+        return np.ascontiguousarray(linear_f32, dtype=np.float32)
+
+    channels = []
+    for ch in range(3):
+        plane = Image.fromarray(np.ascontiguousarray(linear_f32[:, :, ch]), mode="F")
+        resized_plane = plane.resize((preview_w, preview_h), Image.Resampling.LANCZOS)
+        channels.append(np.asarray(resized_plane, dtype=np.float32))
+    return np.maximum(np.stack(channels, axis=-1), 0.0)
+
+
+def _build_preview_base_f32(
+    linear16: np.ndarray, max_edge: int = MAX_PREVIEW_EDGE
+) -> np.ndarray:
+    """Build cached 1200px linear-sRGB float32 working buffer from full uint16."""
     height, width = linear16.shape[:2]
     preview_w, preview_h = _compute_preview_size(width, height, max_edge)
-
     if (preview_w, preview_h) != (width, height):
-        # Resize per channel in float32 linear light to avoid 8-bit banding and gamma halos.
         channels = []
         for ch in range(3):
             plane = Image.fromarray(linear16[:, :, ch].astype(np.float32), mode="F")
@@ -113,26 +127,29 @@ def _render_preview_jpeg(
         linear_small = np.stack(channels, axis=-1) / 65535.0
     else:
         linear_small = linear16.astype(np.float32) / 65535.0
+    return np.ascontiguousarray(np.maximum(linear_small, 0.0), dtype=np.float32)
 
-    # Clamp tiny Lanczos overshoot before applying the sRGB transfer function.
+
+def _encode_original_preview(linear_small: np.ndarray) -> bytes:
+    """Encode the unedited 1200px linear float32 preview buffer to JPEG."""
     srgb_small = linear_to_srgb(np.clip(linear_small, 0.0, 1.0))
     rgb8 = np.clip(np.rint(srgb_small * 255.0), 0, 255).astype(np.uint8)
-
     buf = io.BytesIO()
     Image.fromarray(rgb8, mode="RGB").save(
-        buf, format="JPEG", quality=quality, optimize=True
+        buf, format="JPEG", quality=ORIGINAL_PREVIEW_JPEG_QUALITY, optimize=True
     )
-    return buf.getvalue(), preview_w, preview_h
+    return buf.getvalue()
 
 
 @dataclass
 class CachedImage:
-    """Active full-resolution 16-bit image and its cached working preview."""
+    """Active full-resolution 16-bit image, linear preview base, and original JPEG."""
 
     image_id: str
     filename: str
     format: str
     full_image: np.ndarray
+    preview_base: np.ndarray
     preview_jpeg: bytes
     width: int
     height: int
@@ -157,6 +174,7 @@ class CachedImage:
             "memory_mb": round(self.memory_mb, 1),
             "decode_ms": self.decode_ms,
             "preview_url": f"/api/preview/{self.image_id}",
+            "original_preview_url": f"/api/preview/{self.image_id}",
         }
 
 
@@ -186,7 +204,7 @@ cache = ImageCache()
 
 
 def decode_and_cache(filename: str, data: bytes) -> CachedImage:
-    """Validate, decode to 16-bit linear RGB, build 1200px preview, and cache."""
+    """Validate, decode to 16-bit linear RGB, build 1200px preview base, and cache."""
     ext = validate_extension(filename)
     if not data:
         raise ImageDecodeError("Uploaded file is empty.")
@@ -202,17 +220,20 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
     except Exception as exc:
         raise ImageDecodeError(f"Failed to decode {filename}: {exc}") from exc
 
-    preview_bytes, preview_w, preview_h = _render_preview_jpeg(linear16)
+    preview_base = _build_preview_base_f32(linear16, MAX_PREVIEW_EDGE)
+    preview_bytes = _encode_original_preview(preview_base)
     elapsed_ms = int(round((time.perf_counter() - start) * 1000))
 
     height, width = linear16.shape[:2]
-    memory_mb = linear16.nbytes / (1024.0 * 1024.0)
+    preview_h, preview_w = preview_base.shape[:2]
+    memory_mb = (linear16.nbytes + preview_base.nbytes) / (1024.0 * 1024.0)
 
     cached = CachedImage(
         image_id=uuid.uuid4().hex,
         filename=Path(filename).name,
         format=fmt,
         full_image=linear16,
+        preview_base=preview_base,
         preview_jpeg=preview_bytes,
         width=width,
         height=height,
@@ -225,3 +246,47 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
     )
     cache.set(cached)
     return cached
+
+
+def render_preview(
+    cached: CachedImage, edits: Iterable[dict[str, Any]]
+) -> tuple[bytes, int, int, int]:
+    """Apply edit stack to cached 1200px preview base and return (jpeg, w, h, ms)."""
+    edits_list = list(edits)
+    start = time.perf_counter()
+
+    edited = apply_edit_stack(cached.preview_base, edits_list)
+    if has_geometry_edits(edits_list):
+        # Ensure tight crops stay clean and never exceed preview cap.
+        edited = _downsample_linear_f32(edited, MAX_PREVIEW_EDGE)
+
+    jpeg_bytes = encode_preview_jpeg(edited)
+    elapsed_ms = int(round((time.perf_counter() - start) * 1000))
+    out_h, out_w = edited.shape[:2]
+    return jpeg_bytes, out_w, out_h, elapsed_ms
+
+
+def export_full_resolution(
+    cached: CachedImage, edits: Iterable[dict[str, Any]], fmt: str
+) -> tuple[bytes, str, str, int, int, int]:
+    """Apply edit stack to cached full-resolution 16-bit array and encode export."""
+    start = time.perf_counter()
+    full_f32 = cached.full_image.astype(np.float32) / 65535.0
+    edited = apply_edit_stack(full_f32, edits)
+    del full_f32
+
+    out_h, out_w = edited.shape[:2]
+    stem = Path(cached.filename).stem or "rawseed"
+
+    if fmt == "tiff":
+        payload = encode_export_tiff16(edited)
+        media_type = "image/tiff"
+        out_name = f"{stem}_edited.tif"
+    else:
+        payload = encode_export_jpeg(edited)
+        media_type = "image/jpeg"
+        out_name = f"{stem}_edited.jpg"
+
+    del edited
+    elapsed_ms = int(round((time.perf_counter() - start) * 1000))
+    return payload, media_type, out_name, out_w, out_h, elapsed_ms
