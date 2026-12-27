@@ -13,6 +13,7 @@ CATEGORY_ORDER: tuple[dict[str, str], ...] = (
     {"key": "light", "label": "Light"},
     {"key": "color", "label": "Color"},
     {"key": "detail", "label": "Detail"},
+    {"key": "film", "label": "Film"},
     {"key": "crop", "label": "Crop"},
 )
 

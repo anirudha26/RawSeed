@@ -85,6 +85,8 @@
 
       <div id="image-stage" class="image-stage" hidden>
         <img id="preview-img" class="preview-img" alt="Working preview" draggable="false" />
+        <!-- Live GPU-accelerated Double Exposure transform preview during drag/pinch/rotate -->
+        <img id="de-preview-img" class="de-preview-img" alt="" draggable="false" hidden />
 
         <!-- Translucent Red Brush Mask Overlay Canvas -->
         <canvas id="mask-canvas" class="mask-canvas" hidden></canvas>
@@ -230,8 +232,88 @@
         </div>
       </div>
 
-      <!-- Category Tabs -->
-      <nav class="category-tabs six-col" aria-label="Adjustment categories">
+      <!-- Grainy Film Panel -->
+      <div id="film-panel" class="control-panel" hidden>
+        <div id="film-preset-strip" class="tool-strip" role="tablist" aria-label="Film presets">
+          <button class="tool-chip film-chip active" data-preset="0" type="button">None</button>
+          <button class="tool-chip film-chip" data-preset="1" type="button">Warm Portrait</button>
+          <button class="tool-chip film-chip" data-preset="2" type="button">Crisp Daylight</button>
+          <button class="tool-chip film-chip" data-preset="3" type="button">Faded Vintage</button>
+          <button class="tool-chip film-chip" data-preset="4" type="button">Moody Cinema</button>
+          <button class="tool-chip film-chip" data-preset="5" type="button">Classic B&amp;W</button>
+        </div>
+        <div class="brush-sliders-grid">
+          <div class="brush-slider-col">
+            <div class="slider-header">
+              <span class="brush-label">Grain Amount</span>
+              <span id="film-grain-value" class="slider-value">0</span>
+            </div>
+            <input id="film-grain-slider" class="range-slider compact" type="range" min="0" max="100" step="1" value="0" />
+          </div>
+          <div class="brush-slider-col">
+            <div class="slider-header">
+              <span class="brush-label">Grain Size</span>
+              <span id="film-size-value" class="slider-value">25</span>
+            </div>
+            <input id="film-size-slider" class="range-slider compact" type="range" min="1" max="100" step="1" value="25" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Double Exposure Panel -->
+      <div id="blend-panel" class="control-panel" hidden>
+        <div class="blend-top-row">
+          <button id="de-upload-btn" class="mini-btn primary" type="button">Add Photo</button>
+          <span id="de-hint" class="de-hint">Drag, pinch &amp; twist on photo</span>
+          <div class="crop-action-btns">
+            <button id="de-reset-btn" class="mini-btn" type="button" disabled>Reset</button>
+            <button id="de-done-btn" class="mini-btn" type="button">Done</button>
+          </div>
+          <input
+            id="overlay-input"
+            type="file"
+            accept=".cr3,.dng,.arw,.nef,.jpg,.jpeg,.png,image/jpeg,image/png,image/x-adobe-dng"
+            hidden
+          />
+        </div>
+        <div id="de-controls" hidden>
+          <div class="de-sliders-grid">
+            <div class="brush-slider-col">
+              <div class="slider-header">
+                <span class="brush-label">Opacity</span>
+                <span id="de-opacity-value" class="slider-value">65%</span>
+              </div>
+              <input id="de-opacity-slider" class="range-slider compact" type="range" min="0" max="100" step="1" value="65" />
+            </div>
+            <div class="brush-slider-col">
+              <div class="slider-header">
+                <span class="brush-label">Scale</span>
+                <span id="de-scale-value" class="slider-value">1.00×</span>
+              </div>
+              <input id="de-scale-slider" class="range-slider compact" type="range" min="0.2" max="3.0" step="0.02" value="1" />
+            </div>
+            <div class="brush-slider-col">
+              <div class="slider-header">
+                <span class="brush-label">Rotate</span>
+                <span id="de-rotate-value" class="slider-value">0°</span>
+              </div>
+              <input id="de-rotate-slider" class="range-slider compact" type="range" min="-180" max="180" step="1" value="0" />
+            </div>
+          </div>
+          <div id="de-mode-strip" class="tool-strip">
+            <button class="tool-chip de-mode-chip" data-mode="normal" type="button">Normal</button>
+            <button class="tool-chip de-mode-chip active" data-mode="screen" type="button">Screen</button>
+            <button class="tool-chip de-mode-chip" data-mode="add" type="button">Add</button>
+            <button class="tool-chip de-mode-chip" data-mode="multiply" type="button">Multiply</button>
+            <button class="tool-chip de-mode-chip" data-mode="overlay" type="button">Overlay</button>
+            <button class="tool-chip de-mode-chip" data-mode="lighten" type="button">Lighten</button>
+            <button class="tool-chip de-mode-chip" data-mode="darken" type="button">Darken</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Category Tabs (horizontally scrollable for phone ergonomics) -->
+      <nav class="category-tabs scrollable-tabs" aria-label="Adjustment categories">
         <button class="cat-tab active" data-cat="light" type="button">
           <span>Light</span>
           <span class="cat-dot" hidden></span>
@@ -244,6 +326,10 @@
           <span>Detail</span>
           <span class="cat-dot" hidden></span>
         </button>
+        <button class="cat-tab" data-cat="film" type="button">
+          <span>Film</span>
+          <span class="cat-dot" hidden></span>
+        </button>
         <button class="cat-tab" data-cat="crop" type="button">
           <span>Crop</span>
           <span class="cat-dot" hidden></span>
@@ -254,6 +340,10 @@
         </button>
         <button class="cat-tab" data-cat="heal" type="button">
           <span>Heal</span>
+          <span class="cat-dot" hidden></span>
+        </button>
+        <button class="cat-tab" data-cat="blend" type="button">
+          <span>Blend</span>
           <span class="cat-dot" hidden></span>
         </button>
       </nav>

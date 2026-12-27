@@ -1,11 +1,23 @@
 (() => {
+  const FILM_PRESETS = {
+    0: { label: "None", grain: 0, size: 25 },
+    1: { label: "Warm Portrait", grain: 18, size: 22 },
+    2: { label: "Crisp Daylight", grain: 16, size: 18 },
+    3: { label: "Faded Vintage", grain: 28, size: 36 },
+    4: { label: "Moody Cinema", grain: 26, size: 32 },
+    5: { label: "Classic B&W", grain: 32, size: 42 },
+  };
+
   // ---- Central Tool Registry (loaded from GET /api/tools) ----
-  let CATEGORIES = { light: [], color: [], detail: [], crop: [], brush: ["brush"], heal: ["heal"] };
+  let CATEGORIES = { light: [], color: [], detail: [], film: [], crop: [], brush: ["brush"], heal: ["heal"], blend: ["double_exposure"] };
   let SCALAR_TOOLS = [];
   let TOOLS = {};
   let registryReady = false;
 
   function makeFormatter(spec) {
+    if (spec.key === "film_preset") {
+      return (v) => FILM_PRESETS[Math.round(v || 0)]?.label || "None";
+    }
     if (spec.key === "rotate") {
       return (_, p) => `${((Math.round(p?.value || 0) % 360) + 360) % 360}° CW`;
     }
@@ -42,7 +54,7 @@
       throw new Error(`Failed to load tool registry (HTTP ${resp.status}).`);
     }
     const data = await resp.json();
-    const cats = { brush: ["brush"], heal: ["heal"] };
+    const cats = { brush: ["brush"], heal: ["heal"], blend: ["double_exposure"] };
     (data.categories || []).forEach((c) => {
       cats[c.key] = [];
     });
@@ -102,6 +114,7 @@
   const emptyState = document.getElementById("empty-state");
   const imageStage = document.getElementById("image-stage");
   const previewImg = document.getElementById("preview-img");
+  const dePreviewImg = document.getElementById("de-preview-img");
   const maskCanvas = document.getElementById("mask-canvas");
   const maskCtx = maskCanvas.getContext("2d");
   const healCanvas = document.getElementById("heal-canvas");
@@ -121,6 +134,8 @@
   const cropPanel = document.getElementById("crop-panel");
   const brushPanel = document.getElementById("brush-panel");
   const healPanel = document.getElementById("heal-panel");
+  const filmPanel = document.getElementById("film-panel");
+  const blendPanel = document.getElementById("blend-panel");
   const sliderLabelBtn = document.getElementById("slider-label-btn");
   const sliderLabel = document.getElementById("slider-label");
   const sliderResetHint = document.getElementById("slider-reset-hint");
@@ -161,6 +176,26 @@
   const healUndoBtn = document.getElementById("heal-undo-btn");
   const healClearBtn = document.getElementById("heal-clear-btn");
   const healDoneBtn = document.getElementById("heal-done-btn");
+
+  const filmPresetChips = Array.from(document.querySelectorAll(".film-chip"));
+  const filmGrainSlider = document.getElementById("film-grain-slider");
+  const filmGrainValue = document.getElementById("film-grain-value");
+  const filmSizeSlider = document.getElementById("film-size-slider");
+  const filmSizeValue = document.getElementById("film-size-value");
+
+  const deUploadBtn = document.getElementById("de-upload-btn");
+  const deHint = document.getElementById("de-hint");
+  const deResetBtn = document.getElementById("de-reset-btn");
+  const deDoneBtn = document.getElementById("de-done-btn");
+  const overlayInput = document.getElementById("overlay-input");
+  const deControls = document.getElementById("de-controls");
+  const deOpacitySlider = document.getElementById("de-opacity-slider");
+  const deOpacityValue = document.getElementById("de-opacity-value");
+  const deScaleSlider = document.getElementById("de-scale-slider");
+  const deScaleValue = document.getElementById("de-scale-value");
+  const deRotateSlider = document.getElementById("de-rotate-slider");
+  const deRotateValue = document.getElementById("de-rotate-value");
+  const deModeChips = Array.from(document.querySelectorAll(".de-mode-chip"));
 
   const maskTargetStrip = document.getElementById("mask-target-strip");
   const maskTargetLabel = document.getElementById("mask-target-label");
@@ -238,6 +273,10 @@
   let healMethod = "telea"; // "telea" | "ns"
   let isHealing = false;
   let currentHealStroke = null;
+
+  // Double Exposure gesture state
+  const dePointers = new Map();
+  let deGesture = null;
 
   let renderTimer = null;
   let renderAbort = null;
@@ -447,6 +486,137 @@
     healCtx.clearRect(0, 0, healCanvas.width, healCanvas.height);
   }
 
+  // ---- Film & Double Exposure Helpers ----
+  function syncFilmControls() {
+    const presetIdx = Math.round(getEffectiveScalar("film_preset"));
+    filmPresetChips.forEach((chip) => {
+      chip.classList.toggle("active", parseInt(chip.dataset.preset, 10) === presetIdx);
+    });
+    const grainVal = Math.round(getEffectiveScalar("grain"));
+    const sizeStep = findManualStep("grain_size");
+    const sizeVal = Math.round(sizeStep ? getEffectiveScalar("grain_size") : 25);
+    filmGrainSlider.value = String(grainVal);
+    filmGrainValue.textContent = String(grainVal);
+    filmSizeSlider.value = String(sizeVal);
+    filmSizeValue.textContent = String(sizeVal);
+  }
+
+  function findDoubleLayer() {
+    return editStack.find((s) => s.type === "double_exposure") || null;
+  }
+
+  function getSerializedDoubleLayers() {
+    return editStack
+      .filter((s) => s.type === "double_exposure" && s.enabled && s.overlayId)
+      .map((s) => ({
+        id: s.id,
+        overlay_id: s.overlayId,
+        enabled: true,
+        blend_mode: s.blendMode || "screen",
+        opacity: Number(s.opacity ?? 65),
+        scale: Number(s.scale ?? 1.0),
+        rotation: Number(s.rotation ?? 0.0),
+        offset_x: Number(s.offsetX ?? 0.0),
+        offset_y: Number(s.offsetY ?? 0.0),
+      }));
+  }
+
+  function cssBlendMode(mode) {
+    if (mode === "add") return "plus-lighter";
+    return mode || "screen";
+  }
+
+  function updateDeLivePreview(active) {
+    const layer = findDoubleLayer();
+    if (!active || !layer || !layer.previewBlobUrl) {
+      dePreviewImg.hidden = true;
+      return;
+    }
+    if (dePreviewImg.src !== layer.previewBlobUrl) {
+      dePreviewImg.src = layer.previewBlobUrl;
+    }
+    const stageRect = imageStage.getBoundingClientRect();
+    const tx = (layer.offsetX || 0) * stageRect.width;
+    const ty = (layer.offsetY || 0) * stageRect.height;
+    dePreviewImg.style.mixBlendMode = cssBlendMode(layer.blendMode);
+    dePreviewImg.style.opacity = String(Math.max(0, Math.min(1, (layer.opacity ?? 65) / 100)));
+    dePreviewImg.style.transform = `translate(${tx}px, ${ty}px) rotate(${layer.rotation || 0}deg) scale(${layer.scale || 1})`;
+    dePreviewImg.hidden = false;
+  }
+
+  function syncBlendControls() {
+    const layer = findDoubleLayer();
+    const hasLayer = Boolean(layer && layer.overlayId);
+    deControls.hidden = !hasLayer;
+    deResetBtn.disabled = !hasLayer;
+    deUploadBtn.textContent = hasLayer ? "Replace Photo" : "Add Photo";
+    if (!hasLayer) {
+      deHint.textContent = "Add a 2nd photo to blend";
+      dePreviewImg.hidden = true;
+      return;
+    }
+    deHint.textContent = layer.filename;
+    deOpacitySlider.value = String(Math.round(layer.opacity ?? 65));
+    deOpacityValue.textContent = `${Math.round(layer.opacity ?? 65)}%`;
+    deScaleSlider.value = String(Number(layer.scale ?? 1).toFixed(2));
+    deScaleValue.textContent = `${Number(layer.scale ?? 1).toFixed(2)}×`;
+    deRotateSlider.value = String(Math.round(layer.rotation ?? 0));
+    deRotateValue.textContent = `${Math.round(layer.rotation ?? 0)}°`;
+    deModeChips.forEach((chip) => {
+      chip.classList.toggle("active", chip.dataset.mode === (layer.blendMode || "screen"));
+    });
+  }
+
+  async function handleOverlayFile(file) {
+    if (!file || !imageMeta || isUploading) return;
+    clearError();
+    setLoading(true, `Loading overlay ${file.name}…`);
+    const formData = new FormData();
+    formData.append("image_id", imageMeta.image_id);
+    formData.append("file", file);
+    try {
+      const resp = await fetch("/api/overlays", { method: "POST", body: formData });
+      const payload = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(payload.detail || "Overlay upload failed.");
+
+      const prevResp = await fetch(`${payload.preview_url}?t=${Date.now()}`);
+      const prevBlob = await prevResp.blob();
+      const previewBlobUrl = URL.createObjectURL(prevBlob);
+
+      const existing = findDoubleLayer();
+      if (existing) {
+        if (existing.overlayId) fetch(`/api/overlays/${existing.overlayId}`, { method: "DELETE" }).catch(() => {});
+        revokeUrl(existing.previewBlobUrl);
+        existing.overlayId = payload.overlay_id;
+        existing.filename = payload.filename;
+        existing.previewBlobUrl = previewBlobUrl;
+        existing.enabled = true;
+      } else {
+        editStack.push({
+          id: `de-${Date.now()}`,
+          type: "double_exposure",
+          enabled: true,
+          overlayId: payload.overlay_id,
+          filename: payload.filename,
+          previewBlobUrl,
+          blendMode: "screen",
+          opacity: 65,
+          scale: 1.0,
+          rotation: 0.0,
+          offsetX: 0.0,
+          offsetY: 0.0,
+        });
+      }
+      syncBlendControls();
+      updateIndicators();
+      scheduleRender(true);
+    } catch (err) {
+      showError(err instanceof Error ? err.message : "Could not load overlay photo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   function upsertManualStep(type, params) {
     const lastAiIdx = lastAiIndexForSlider(type);
     const existingIdx = editStack.findIndex((s) => s.type === type);
@@ -471,7 +641,7 @@
   function getSerializedEdits({ includeCrop = true } = {}) {
     const flattened = [];
     for (const step of editStack) {
-      if (!step.enabled || step.type === "mask" || step.type === "heal") continue;
+      if (!step.enabled || step.type === "mask" || step.type === "heal" || step.type === "double_exposure") continue;
       if (step.type === "ai") {
         step.changes.forEach((chg, idx) => {
           flattened.push({
@@ -853,6 +1023,12 @@
     if (toolKey === "heal") {
       return editStack.some((s) => s.type === "heal" && s.enabled && s.strokes && s.strokes.length > 0);
     }
+    if (toolKey === "double_exposure") {
+      return editStack.some((s) => s.type === "double_exposure" && s.enabled && s.overlayId);
+    }
+    if (toolKey === "grain_size") {
+      return Math.abs(getEffectiveScalar("grain_size") - 25) >= 0.5 && getEffectiveScalar("grain") > 0;
+    }
     const val = getEffectiveScalar(toolKey);
     const eps = toolKey === "exposure" ? 1e-3 : 0.05;
     return Math.abs(val) >= eps;
@@ -871,13 +1047,15 @@
       tab.querySelector(".cat-dot").hidden = !hasAny;
     });
 
-    if (activeCategory !== "crop" && activeCategory !== "brush" && activeCategory !== "heal") {
+    if (activeCategory !== "crop" && activeCategory !== "brush" && activeCategory !== "heal" && activeCategory !== "film" && activeCategory !== "blend") {
       toolStrip.querySelectorAll(".tool-chip").forEach((chip) => {
         chip.classList.toggle("modified", isToolModified(chip.dataset.tool));
       });
     }
 
     syncHealButtons();
+    if (activeCategory === "film") syncFilmControls();
+    if (activeCategory === "blend") syncBlendControls();
     updateMetaStrip();
     updateMaskOverlayUI();
     if (!editsBackdrop.hidden) renderEditsList();
@@ -900,8 +1078,9 @@
     const edits = getSerializedEdits({ includeCrop });
     const maskLayers = includeCrop ? getSerializedMaskLayers() : [];
     const healLayers = includeCrop ? getSerializedHealLayers() : [];
+    const deLayers = includeCrop ? getSerializedDoubleLayers() : [];
 
-    if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0) {
+    if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0 && deLayers.length === 0) {
       if (renderAbort) renderAbort.abort();
       renderIndicator.hidden = true;
       revokeUrl(renderedBlobUrl);
@@ -925,6 +1104,7 @@
           edits,
           mask_layers: maskLayers,
           heal_layers: healLayers,
+          double_exposure_layers: deLayers,
         }),
         signal: controller.signal,
       });
@@ -962,7 +1142,7 @@
 
   // ---- UI Sync ----
   function renderToolStrip() {
-    if (activeCategory === "crop" || activeCategory === "brush" || activeCategory === "heal") return;
+    if (["crop", "brush", "heal", "film", "blend"].includes(activeCategory)) return;
     const list = CATEGORIES[activeCategory];
     toolStrip.innerHTML = "";
     list.forEach((toolKey) => {
@@ -980,7 +1160,7 @@
 
   function syncActiveSlider() {
     const spec = TOOLS[activeTool];
-    if (!spec || activeCategory === "crop" || activeCategory === "brush" || activeCategory === "heal") return;
+    if (!spec || ["crop", "brush", "heal", "film", "blend"].includes(activeCategory)) return;
     const val = getEffectiveScalar(activeTool);
     sliderLabel.textContent = spec.label;
     activeSlider.min = String(spec.min);
@@ -1060,13 +1240,17 @@
       tab.classList.toggle("active", tab.dataset.cat === cat);
     });
 
-    sliderPanel.hidden = cat === "crop" || cat === "brush" || cat === "heal";
+    sliderPanel.hidden = ["crop", "brush", "heal", "film", "blend"].includes(cat);
     cropPanel.hidden = cat !== "crop";
     cropOverlay.hidden = cat !== "crop";
     brushPanel.hidden = cat !== "brush";
     healPanel.hidden = cat !== "heal";
     healCanvas.hidden = cat !== "heal";
+    filmPanel.hidden = cat !== "film";
+    blendPanel.hidden = cat !== "blend";
+    if (cat !== "blend") dePreviewImg.hidden = true;
     imageStage.classList.toggle("painting", cat === "brush" || cat === "heal");
+    imageStage.classList.toggle("blending", cat === "blend" && Boolean(findDoubleLayer()));
     if (cat !== "brush" && cat !== "heal") brushCursor.hidden = true;
 
     if (cat === "crop") {
@@ -1082,6 +1266,12 @@
       const hl = findHealLayer();
       if (hl) healMethod = hl.method === "ns" ? "ns" : "telea";
       syncHealButtons();
+      if (wasCrop) scheduleRender(true);
+    } else if (cat === "film") {
+      syncFilmControls();
+      if (wasCrop) scheduleRender(true);
+    } else if (cat === "blend") {
+      syncBlendControls();
       if (wasCrop) scheduleRender(true);
     } else {
       if (preferredTool && CATEGORIES[cat].includes(preferredTool)) {
@@ -1131,15 +1321,16 @@
       const isMentor = isAi && step.source === "suggest";
       const isMask = step.type === "mask";
       const isHeal = step.type === "heal";
+      const isDouble = step.type === "double_exposure";
       const row = document.createElement("div");
-      row.className = `edit-row${isMentor ? " mentor-row" : isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${isHeal ? " heal-row" : ""}${step.enabled ? "" : " disabled"}`;
+      row.className = `edit-row${isMentor ? " mentor-row" : isAi ? " ai-row" : ""}${isMask ? " mask-row" : ""}${isHeal ? " heal-row" : ""}${isDouble ? " double-row" : ""}${step.enabled ? "" : " disabled"}`;
 
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = `toggle-switch${step.enabled ? " on" : ""}`;
       toggle.setAttribute(
         "aria-label",
-        isHeal ? "Toggle Healing Brush" : isMask ? `Toggle ${step.name}` : isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`
+        isDouble ? "Toggle Double Exposure" : isHeal ? "Toggle Healing Brush" : isMask ? `Toggle ${step.name}` : isAi ? "Toggle AI edit" : `Toggle ${TOOLS[step.type].label}`
       );
       toggle.setAttribute("aria-pressed", String(step.enabled));
       toggle.addEventListener("click", () => {
@@ -1150,7 +1341,36 @@
         scheduleRender(true);
       });
 
-      if (isHeal) {
+      if (isDouble) {
+        const body = document.createElement("div");
+        body.className = "edit-row-ai-body";
+        const titleRow = document.createElement("div");
+        titleRow.className = "edit-row-ai-title";
+        const tag = document.createElement("span");
+        tag.className = "double-tag";
+        tag.textContent = "DOUBLE";
+        const nameEl = document.createElement("span");
+        nameEl.className = "edit-row-ai-prompt";
+        nameEl.textContent = step.filename || "Overlay Photo";
+        titleRow.append(tag, nameEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "edit-row-ai-expl";
+        const modeName = (step.blendMode || "screen").replace(/^./, (c) => c.toUpperCase());
+        metaEl.textContent = `${modeName} · ${Math.round(step.opacity ?? 65)}% opacity · ${Number(step.scale ?? 1).toFixed(2)}×`;
+
+        const modBtn = document.createElement("button");
+        modBtn.type = "button";
+        modBtn.className = "mask-modify-btn";
+        modBtn.textContent = "Modify";
+        modBtn.addEventListener("click", () => {
+          editsBackdrop.hidden = true;
+          selectCategory("blend");
+        });
+
+        body.append(titleRow, metaEl, modBtn);
+        row.append(toggle, body);
+      } else if (isHeal) {
         const body = document.createElement("div");
         body.className = "edit-row-ai-body";
         const titleRow = document.createElement("div");
@@ -1276,9 +1496,14 @@
       del.innerHTML = "&times;";
       del.setAttribute(
         "aria-label",
-        isHeal ? "Delete Healing Brush" : isMask ? `Delete ${step.name}` : isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`
+        isDouble ? "Delete Double Exposure" : isHeal ? "Delete Healing Brush" : isMask ? `Delete ${step.name}` : isAi ? "Delete AI edit" : `Delete ${TOOLS[step.type].label}`
       );
       del.addEventListener("click", async () => {
+        if (isDouble && step.overlayId) {
+          fetch(`/api/overlays/${step.overlayId}`, { method: "DELETE" }).catch(() => {});
+          revokeUrl(step.previewBlobUrl);
+          dePreviewImg.hidden = true;
+        }
         if (isMask && step.maskId) {
           fetch(`/api/masks/${step.maskId}`, { method: "DELETE" }).catch(() => {});
           if (activeMaskLayerId === step.id) {
@@ -1325,6 +1550,7 @@
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
           heal_layers: getSerializedHealLayers(),
+          double_exposure_layers: getSerializedDoubleLayers(),
           current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
           active_mask_id: isMasked ? targetLayer.maskId : null,
           active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
@@ -1503,9 +1729,33 @@
   cropBox.addEventListener("pointerup", finishCropDrag);
   cropBox.addEventListener("pointercancel", finishCropDrag);
 
-  // ---- Stage Pointer Events (Brush / Heal Painting OR Press-and-Hold Compare) ----
+  // ---- Stage Pointer Events (Blend Drag/Pinch/Rotate, Brush/Heal, or Hold-to-Compare) ----
   imageStage.addEventListener("pointerdown", (e) => {
     if (!imageMeta || isUploading || activeCategory === "crop") return;
+
+    if (activeCategory === "blend") {
+      const layer = findDoubleLayer();
+      if (!layer) return;
+      e.preventDefault();
+      imageStage.setPointerCapture(e.pointerId);
+      dePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = Array.from(dePointers.values());
+      const rect = imageStage.getBoundingClientRect();
+      deGesture = {
+        startX: pts[0].x,
+        startY: pts[0].y,
+        startOffsetX: layer.offsetX || 0,
+        startOffsetY: layer.offsetY || 0,
+        startScale: layer.scale || 1,
+        startRotation: layer.rotation || 0,
+        startDist: pts.length >= 2 ? Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) : 0,
+        startAngle: pts.length >= 2 ? Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x) : 0,
+        rectW: Math.max(1, rect.width),
+        rectH: Math.max(1, rect.height),
+      };
+      updateDeLivePreview(true);
+      return;
+    }
 
     if (activeCategory === "heal") {
       e.preventDefault();
@@ -1547,6 +1797,31 @@
   });
 
   imageStage.addEventListener("pointermove", (e) => {
+    if (activeCategory === "blend") {
+      if (!dePointers.has(e.pointerId) || !deGesture) return;
+      const layer = findDoubleLayer();
+      if (!layer) return;
+      e.preventDefault();
+      dePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pts = Array.from(dePointers.values());
+      if (pts.length >= 2 && deGesture.startDist > 5) {
+        const curDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        const curAngle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+        layer.scale = Math.max(0.2, Math.min(3.0, deGesture.startScale * (curDist / deGesture.startDist)));
+        const deltaDeg = ((curAngle - deGesture.startAngle) * 180) / Math.PI;
+        let rot = deGesture.startRotation + deltaDeg;
+        if (rot > 180) rot -= 360;
+        if (rot < -180) rot += 360;
+        layer.rotation = rot;
+      } else {
+        layer.offsetX = Math.max(-1.5, Math.min(1.5, deGesture.startOffsetX + (pts[0].x - deGesture.startX) / deGesture.rectW));
+        layer.offsetY = Math.max(-1.5, Math.min(1.5, deGesture.startOffsetY + (pts[0].y - deGesture.startY) / deGesture.rectH));
+      }
+      syncBlendControls();
+      updateDeLivePreview(true);
+      return;
+    }
+
     if (activeCategory === "heal") {
       updateBrushCursor(e);
       if (!isHealing || !currentHealStroke) return;
@@ -1585,7 +1860,35 @@
     }
   });
 
-  function stopStagePointer() {
+  function stopStagePointer(e) {
+    if (activeCategory === "blend" && e && dePointers.has(e.pointerId)) {
+      dePointers.delete(e.pointerId);
+      if (dePointers.size === 0) {
+        deGesture = null;
+        updateDeLivePreview(false);
+        updateIndicators();
+        scheduleRender(true);
+      } else {
+        const pts = Array.from(dePointers.values());
+        const layer = findDoubleLayer();
+        const rect = imageStage.getBoundingClientRect();
+        if (layer) {
+          deGesture = {
+            startX: pts[0].x,
+            startY: pts[0].y,
+            startOffsetX: layer.offsetX || 0,
+            startOffsetY: layer.offsetY || 0,
+            startScale: layer.scale || 1,
+            startRotation: layer.rotation || 0,
+            startDist: 0,
+            startAngle: 0,
+            rectW: Math.max(1, rect.width),
+            rectH: Math.max(1, rect.height),
+          };
+        }
+      }
+      return;
+    }
     if (isHealing) {
       isHealing = false;
       const finished = currentHealStroke;
@@ -1732,6 +2035,7 @@
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers(),
           heal_layers: getSerializedHealLayers(),
+          double_exposure_layers: getSerializedDoubleLayers(),
           format,
         }),
       });
@@ -1787,6 +2091,7 @@
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers(),
           heal_layers: getSerializedHealLayers(),
+          double_exposure_layers: getSerializedDoubleLayers(),
           current_values: getAllEffectiveValues(),
         }),
       });
@@ -2058,6 +2363,117 @@
     selectCategory("light", TOOLS.exposure ? "exposure" : undefined);
   });
 
+  // Film preset & grain controls
+  filmPresetChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const idx = parseInt(chip.dataset.preset, 10);
+      if (idx === 0) {
+        removeStepByType("film_preset");
+      } else {
+        upsertManualStep("film_preset", { value: idx });
+        // Populate subtle default film grain if grain is currently untouched.
+        if (getEffectiveScalar("grain") < 0.5) {
+          const def = FILM_PRESETS[idx];
+          if (def && def.grain > 0) {
+            upsertManualStep("grain", { value: def.grain });
+            upsertManualStep("grain_size", { value: def.size });
+          }
+        }
+      }
+      syncFilmControls();
+      updateIndicators();
+      scheduleRender(true);
+    });
+  });
+  filmGrainSlider.addEventListener("input", () => {
+    const val = parseInt(filmGrainSlider.value, 10);
+    filmGrainValue.textContent = String(val);
+    commitScalarEdit("grain", val, false);
+  });
+  filmGrainSlider.addEventListener("change", () => {
+    commitScalarEdit("grain", parseInt(filmGrainSlider.value, 10), true);
+  });
+  filmSizeSlider.addEventListener("input", () => {
+    const val = parseInt(filmSizeSlider.value, 10);
+    filmSizeValue.textContent = String(val);
+    if (Math.abs(val - 25) < 0.5) removeStepByType("grain_size");
+    else upsertManualStep("grain_size", { value: val });
+    updateIndicators();
+    if (getEffectiveScalar("grain") > 0) scheduleRender(false);
+  });
+  filmSizeSlider.addEventListener("change", () => {
+    if (getEffectiveScalar("grain") > 0) scheduleRender(true);
+  });
+
+  // Double Exposure panel events
+  deUploadBtn.addEventListener("click", () => {
+    if (!imageMeta || isUploading) return;
+    overlayInput.value = "";
+    overlayInput.click();
+  });
+  overlayInput.addEventListener("change", () => {
+    const file = overlayInput.files && overlayInput.files[0];
+    if (file) handleOverlayFile(file);
+  });
+  deOpacitySlider.addEventListener("input", () => {
+    const layer = findDoubleLayer();
+    if (!layer) return;
+    layer.opacity = parseInt(deOpacitySlider.value, 10);
+    deOpacityValue.textContent = `${layer.opacity}%`;
+    scheduleRender(false);
+  });
+  deOpacitySlider.addEventListener("change", () => {
+    updateIndicators();
+    scheduleRender(true);
+  });
+  deScaleSlider.addEventListener("input", () => {
+    const layer = findDoubleLayer();
+    if (!layer) return;
+    layer.scale = parseFloat(deScaleSlider.value);
+    deScaleValue.textContent = `${layer.scale.toFixed(2)}×`;
+    scheduleRender(false);
+  });
+  deScaleSlider.addEventListener("change", () => {
+    updateIndicators();
+    scheduleRender(true);
+  });
+  deRotateSlider.addEventListener("input", () => {
+    const layer = findDoubleLayer();
+    if (!layer) return;
+    layer.rotation = parseInt(deRotateSlider.value, 10);
+    deRotateValue.textContent = `${layer.rotation}°`;
+    scheduleRender(false);
+  });
+  deRotateSlider.addEventListener("change", () => {
+    updateIndicators();
+    scheduleRender(true);
+  });
+  deModeChips.forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const layer = findDoubleLayer();
+      if (!layer) return;
+      layer.blendMode = chip.dataset.mode;
+      syncBlendControls();
+      updateIndicators();
+      scheduleRender(true);
+    });
+  });
+  deResetBtn.addEventListener("click", () => {
+    const layer = findDoubleLayer();
+    if (!layer) return;
+    layer.scale = 1.0;
+    layer.rotation = 0.0;
+    layer.offsetX = 0.0;
+    layer.offsetY = 0.0;
+    syncBlendControls();
+    updateIndicators();
+    scheduleRender(true);
+  });
+  deDoneBtn.addEventListener("click", () => {
+    dePreviewImg.hidden = true;
+    selectCategory("light", TOOLS.exposure ? "exposure" : undefined);
+  });
+
   // Category tabs
   catTabs.forEach((tab) => {
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
@@ -2077,7 +2493,12 @@
       if (s.type === "mask" && s.maskId) {
         fetch(`/api/masks/${s.maskId}`, { method: "DELETE" }).catch(() => {});
       }
+      if (s.type === "double_exposure" && s.overlayId) {
+        fetch(`/api/overlays/${s.overlayId}`, { method: "DELETE" }).catch(() => {});
+        revokeUrl(s.previewBlobUrl);
+      }
     });
+    dePreviewImg.hidden = true;
     editStack = [];
     activeMaskLayerId = null;
     clearMaskCanvas();

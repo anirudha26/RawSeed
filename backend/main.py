@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -24,13 +24,16 @@ from backend.image_engine import (
     UnsupportedFormatError,
     cache,
     decode_and_cache,
+    decode_and_cache_overlay,
     decode_mask_png,
     export_full_resolution,
     get_libraw_version,
     masks,
+    overlays,
     render_ai_preview_jpegs,
     render_preview,
     validate_extension,
+    validate_overlay_extension,
 )
 from backend.tools import TOOL_REGISTRY, serialize_registry
 
@@ -80,11 +83,26 @@ class HealLayer(BaseModel):
     strokes: list[HealStroke] = Field(default_factory=list)
 
 
+class DoubleExposureLayer(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    overlay_id: str = Field(..., min_length=1, max_length=64)
+    enabled: bool = True
+    blend_mode: Literal[
+        "normal", "screen", "add", "multiply", "overlay", "lighten", "darken"
+    ] = "screen"
+    opacity: float = Field(65.0, ge=0.0, le=100.0)
+    scale: float = Field(1.0, ge=0.2, le=3.0)
+    rotation: float = Field(0.0, ge=-180.0, le=180.0)
+    offset_x: float = Field(0.0, ge=-1.5, le=1.5)
+    offset_y: float = Field(0.0, ge=-1.5, le=1.5)
+
+
 class RenderRequest(BaseModel):
     image_id: str = Field(..., min_length=1, max_length=128)
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
+    double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
 
 
 class ExportRequest(BaseModel):
@@ -92,6 +110,7 @@ class ExportRequest(BaseModel):
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
+    double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
     format: Literal["jpeg", "tiff"] = "jpeg"
 
 
@@ -101,6 +120,7 @@ class AiEditRequest(BaseModel):
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
+    double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
     current_values: dict[str, float] = Field(default_factory=dict)
     active_mask_id: str | None = None
     active_mask_feather: float = Field(0.0, ge=0.0, le=100.0)
@@ -111,10 +131,11 @@ class SuggestOptionsRequest(BaseModel):
     edits: list[EditStep] = Field(default_factory=list)
     mask_layers: list[MaskLayer] = Field(default_factory=list)
     heal_layers: list[HealLayer] = Field(default_factory=list)
+    double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
     current_values: dict[str, float] = Field(default_factory=dict)
 
 
-app = FastAPI(title="RawSeed", version="0.6.0")
+app = FastAPI(title="RawSeed", version="0.7.0")
 
 
 @app.get("/api/health")
@@ -233,9 +254,69 @@ def delete_mask(mask_id: str) -> dict:
     return {"deleted": True, "mask_id": mask_id}
 
 
+@app.post("/api/overlays")
+async def upload_overlay(
+    image_id: str = Form(...),
+    file: UploadFile = File(...),
+) -> dict:
+    """Upload and cache a second RAW/JPEG/PNG image for Double Exposure."""
+    if cache.get(image_id) is None:
+        raise HTTPException(status_code=404, detail="Base image not found or replaced.")
+
+    filename = file.filename or ""
+    try:
+        validate_overlay_extension(filename)
+    except UnsupportedFormatError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+
+    try:
+        data = await file.read()
+    finally:
+        await file.close()
+
+    if not data:
+        raise HTTPException(status_code=400, detail="Uploaded overlay file is empty.")
+
+    try:
+        ov = await run_in_threadpool(decode_and_cache_overlay, image_id, filename, data)
+    except UnsupportedFormatError as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except ImageDecodeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return {
+        "overlay_id": ov.overlay_id,
+        "filename": ov.filename,
+        "width": ov.width,
+        "height": ov.height,
+        "preview_url": f"/api/overlays/{ov.overlay_id}/preview",
+    }
+
+
+@app.get("/api/overlays/{overlay_id}/preview")
+def get_overlay_preview(overlay_id: str) -> Response:
+    """Return cached JPEG preview of an overlay image."""
+    ov = overlays.get(overlay_id)
+    if ov is None:
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    return Response(
+        content=ov.preview_jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.delete("/api/overlays/{overlay_id}")
+def delete_overlay(overlay_id: str) -> dict:
+    """Remove a cached Double Exposure overlay and free its memory."""
+    if not overlays.delete(overlay_id):
+        raise HTTPException(status_code=404, detail="Overlay not found.")
+    return {"deleted": True, "overlay_id": overlay_id}
+
+
 @app.post("/api/render")
 async def render_image(req: RenderRequest) -> Response:
-    """Render global edits and brush mask layers on the 1200px preview buffer."""
+    """Render global edits, heal, masks, double exposures, and film/grain."""
     cached = cache.get(req.image_id)
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
@@ -243,9 +324,10 @@ async def render_image(req: RenderRequest) -> Response:
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
     heals_payload = [layer.model_dump() for layer in req.heal_layers]
+    de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
     try:
         jpeg_bytes, out_w, out_h, render_ms = await run_in_threadpool(
-            render_preview, cached, edits_payload, masks_payload, heals_payload
+            render_preview, cached, edits_payload, masks_payload, heals_payload, de_payload
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Render failed: {exc}") from exc
@@ -264,7 +346,7 @@ async def render_image(req: RenderRequest) -> Response:
 
 @app.post("/api/export")
 async def export_image(req: ExportRequest) -> Response:
-    """Apply global edits and mask layers to cached full-resolution 16-bit array."""
+    """Apply full stack (incl. double exposures & film grain) at full resolution."""
     cached = cache.get(req.image_id)
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
@@ -272,6 +354,7 @@ async def export_image(req: ExportRequest) -> Response:
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
     heals_payload = [layer.model_dump() for layer in req.heal_layers]
+    de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
     try:
         data, media_type, out_name, out_w, out_h, export_ms = await run_in_threadpool(
             export_full_resolution,
@@ -280,6 +363,7 @@ async def export_image(req: ExportRequest) -> Response:
             req.format,
             masks_payload,
             heals_payload,
+            de_payload,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}") from exc
@@ -321,6 +405,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
     heals_payload = [layer.model_dump() for layer in req.heal_layers]
+    de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
     try:
         clean_jpeg, overlay_jpeg = await run_in_threadpool(
             render_ai_preview_jpegs,
@@ -330,6 +415,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
             req.active_mask_id,
             req.active_mask_feather,
             heal_layers=heals_payload,
+            double_exposure_layers=de_payload,
         )
         result = await run_in_threadpool(
             suggest_edits,
@@ -357,6 +443,7 @@ async def suggest_options(req: SuggestOptionsRequest) -> dict:
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
     heals_payload = [layer.model_dump() for layer in req.heal_layers]
+    de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
     try:
         clean_jpeg, _ = await run_in_threadpool(
             render_ai_preview_jpegs,
@@ -364,6 +451,7 @@ async def suggest_options(req: SuggestOptionsRequest) -> dict:
             edits_payload,
             masks_payload,
             heal_layers=heals_payload,
+            double_exposure_layers=de_payload,
         )
         result = await run_in_threadpool(
             suggest_enhancement_options, clean_jpeg, req.current_values

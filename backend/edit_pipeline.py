@@ -18,6 +18,8 @@ from backend.tools import (
 )
 from backend.tools.base import linear_to_srgb
 from backend.tools.denoise_luma import apply_denoise_combined
+from backend.tools.double_exposure import blend_overlay_image
+from backend.tools.grain import apply_film_grain
 from backend.tools.heal import inpaint_strokes
 from backend.tools.straighten import inscribed_crop_size
 
@@ -83,8 +85,9 @@ def compute_output_dimensions(
 def _run_tools_list(
     out: np.ndarray,
     active_tools: list[tuple[Any, Any]],
+    grain_size: float = 25.0,
 ) -> np.ndarray:
-    """Execute tool plugins with single-pass optimization for luma+color denoise."""
+    """Execute tool plugins with single-pass denoise & grain_size coupling."""
     denoise_done = False
     params_map = {t.key: v for t, v in active_tools}
     has_both_denoise = "denoise_luma" in params_map and "denoise_color" in params_map
@@ -99,6 +102,11 @@ def _run_tools_list(
                 )
                 denoise_done = True
             continue
+        if tool.key == "grain":
+            out = apply_film_grain(out, amount=float(value), size=grain_size)
+            continue
+        if tool.key == "grain_size":
+            continue
         out = tool.apply(out, value)
     return out
 
@@ -110,6 +118,7 @@ def apply_edit_stack(
 ) -> np.ndarray:
     """Apply enabled tool plugins in deterministic registry order (+ heal strokes)."""
     params = _normalize_active_params(edits)
+    grain_size = float(params.get("grain_size", 25.0))
     enabled_heals = [
         h for h in heal_layers if h.get("enabled", True) and h.get("strokes")
     ]
@@ -128,12 +137,12 @@ def apply_edit_stack(
     pre_heal = [(t, v) for t, v in active_tools if t.order < heal_order]
     post_heal = [(t, v) for t, v in active_tools if t.order >= heal_order]
 
-    out = _run_tools_list(out, pre_heal)
+    out = _run_tools_list(out, pre_heal, grain_size=grain_size)
     for heal in enabled_heals:
         out = inpaint_strokes(
             out, heal.get("strokes") or [], method=str(heal.get("method", "telea"))
         )
-    out = _run_tools_list(out, post_heal)
+    out = _run_tools_list(out, post_heal, grain_size=grain_size)
 
     return np.ascontiguousarray(out, dtype=np.float32)
 
@@ -215,11 +224,48 @@ def apply_full_pipeline(
     global_edits: Iterable[dict[str, Any]],
     mask_layers: Iterable[tuple[np.ndarray, Iterable[dict[str, Any]], float]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
+    double_exposure_layers: Iterable[tuple[np.ndarray, dict[str, Any]]] = (),
 ) -> np.ndarray:
-    """Run global plugins + heal strokes first, then blend enabled mask layers."""
-    out = apply_edit_stack(linear_rgb, global_edits, heal_layers=heal_layers)
+    """Run global + heal, brush masks, double exposures, then film preset/vignette/grain."""
+    edits_list = list(global_edits)
+    de_list = list(double_exposure_layers)
+
+    if not de_list:
+        out = apply_edit_stack(linear_rgb, edits_list, heal_layers=heal_layers)
+        for mask_u8, layer_edits, feather in mask_layers:
+            out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
+        return out
+
+    # Split at double_exposure order so film preset, vignette & grain unify both exposures.
+    split_order = TOOL_REGISTRY["double_exposure"].order
+    pre_edits = [
+        s
+        for s in edits_list
+        if s.get("type") in TOOL_REGISTRY and TOOL_REGISTRY[s["type"]].order < split_order
+    ]
+    post_edits = [
+        s
+        for s in edits_list
+        if s.get("type") in TOOL_REGISTRY and TOOL_REGISTRY[s["type"]].order >= split_order
+    ]
+
+    out = apply_edit_stack(linear_rgb, pre_edits, heal_layers=heal_layers)
     for mask_u8, layer_edits, feather in mask_layers:
         out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
+
+    for ov_lin, cfg in de_list:
+        out = blend_overlay_image(
+            out,
+            ov_lin,
+            blend_mode=str(cfg.get("blend_mode", "screen")),
+            opacity=float(cfg.get("opacity", 65.0)),
+            scale=float(cfg.get("scale", 1.0)),
+            rotation=float(cfg.get("rotation", 0.0)),
+            offset_x=float(cfg.get("offset_x", 0.0)),
+            offset_y=float(cfg.get("offset_y", 0.0)),
+        )
+
+    out = apply_edit_stack(out, post_edits)
     return out
 
 

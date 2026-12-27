@@ -28,7 +28,9 @@ from backend.edit_pipeline import (
 
 RAW_EXTENSIONS = frozenset({".cr3", ".dng", ".arw", ".nef"})
 JPEG_EXTENSIONS = frozenset({".jpg", ".jpeg"})
+PNG_EXTENSIONS = frozenset({".png"})
 SUPPORTED_EXTENSIONS = RAW_EXTENSIONS | JPEG_EXTENSIONS
+OVERLAY_EXTENSIONS = SUPPORTED_EXTENSIONS | PNG_EXTENSIONS
 
 MAX_PREVIEW_EDGE = 1200
 ORIGINAL_PREVIEW_JPEG_QUALITY = 90
@@ -78,7 +80,17 @@ def _decode_raw_to_linear16(data: bytes) -> np.ndarray:
     return np.ascontiguousarray(rgb16, dtype=np.uint16)
 
 
-def _decode_jpeg_to_linear16(data: bytes) -> np.ndarray:
+def validate_overlay_extension(filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    if ext not in OVERLAY_EXTENSIONS:
+        allowed = ", ".join(sorted(e.upper() for e in OVERLAY_EXTENSIONS))
+        raise UnsupportedFormatError(
+            f"Unsupported overlay type '{ext or '(none)'}'. Supported: {allowed}."
+        )
+    return ext
+
+
+def _decode_raster_to_linear16(data: bytes) -> np.ndarray:
     """Decode JPEG bytes (with EXIF rotation) to linear sRGB uint16 array."""
     with Image.open(io.BytesIO(data)) as img:
         transposed = ImageOps.exif_transpose(img)
@@ -279,8 +291,83 @@ def decode_mask_png(mask_png_b64: str) -> tuple[np.ndarray, float]:
     return mask_u8, coverage_pct
 
 
+@dataclass
+class CachedOverlay:
+    """Cached second image for Double Exposure (16-bit full-res + 1200px preview)."""
+
+    overlay_id: str
+    image_id: str
+    filename: str
+    full_image: np.ndarray
+    preview_base: np.ndarray
+    preview_jpeg: bytes
+    width: int
+    height: int
+
+
+class OverlayStore:
+    """Thread-safe store of overlay photos tied to the active base image."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._overlays: dict[str, CachedOverlay] = {}
+
+    def add(self, overlay: CachedOverlay) -> None:
+        with self._lock:
+            self._overlays[overlay.overlay_id] = overlay
+
+    def get(self, overlay_id: str, image_id: str | None = None) -> Optional[CachedOverlay]:
+        with self._lock:
+            ov = self._overlays.get(overlay_id)
+            if ov is None:
+                return None
+            if image_id is not None and ov.image_id != image_id:
+                return None
+            return ov
+
+    def delete(self, overlay_id: str) -> bool:
+        with self._lock:
+            return self._overlays.pop(overlay_id, None) is not None
+
+    def clear_all(self) -> None:
+        with self._lock:
+            self._overlays.clear()
+
+
+def decode_and_cache_overlay(image_id: str, filename: str, data: bytes) -> CachedOverlay:
+    """Decode overlay RAW/JPEG/PNG to 16-bit full-res + 1200px linear preview."""
+    ext = validate_overlay_extension(filename)
+    if not data:
+        raise ImageDecodeError("Uploaded overlay file is empty.")
+
+    try:
+        if ext in RAW_EXTENSIONS:
+            linear16 = _decode_raw_to_linear16(data)
+        else:
+            linear16 = _decode_raster_to_linear16(data)
+    except Exception as exc:
+        raise ImageDecodeError(f"Failed to decode overlay {filename}: {exc}") from exc
+
+    preview_base = _build_preview_base_f32(linear16, MAX_PREVIEW_EDGE)
+    preview_jpeg = _encode_original_preview(preview_base)
+    h, w = linear16.shape[:2]
+    ov = CachedOverlay(
+        overlay_id=f"ov-{uuid.uuid4().hex[:16]}",
+        image_id=image_id,
+        filename=Path(filename).name,
+        full_image=linear16,
+        preview_base=preview_base,
+        preview_jpeg=preview_jpeg,
+        width=w,
+        height=h,
+    )
+    overlays.add(ov)
+    return ov
+
+
 cache = ImageCache()
 masks = MaskStore()
+overlays = OverlayStore()
 
 
 def decode_and_cache(filename: str, data: bytes) -> CachedImage:
@@ -295,7 +382,7 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
             linear16 = _decode_raw_to_linear16(data)
             fmt = ext.lstrip(".").upper()
         else:
-            linear16 = _decode_jpeg_to_linear16(data)
+            linear16 = _decode_raster_to_linear16(data)
             fmt = "JPG"
     except Exception as exc:
         raise ImageDecodeError(f"Failed to decode {filename}: {exc}") from exc
@@ -325,6 +412,7 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
         decode_ms=elapsed_ms,
     )
     masks.clear_all()
+    overlays.clear_all()
     cache.set(cached)
     return cached
 
@@ -349,19 +437,51 @@ def _resolve_mask_layers(
     return resolved
 
 
+def _resolve_double_exposure_layers(
+    image_id: str,
+    de_layers: Iterable[dict[str, Any]],
+    *,
+    full_res: bool = False,
+) -> list[tuple[np.ndarray, dict[str, Any]]]:
+    resolved: list[tuple[np.ndarray, dict[str, Any]]] = []
+    for layer in de_layers:
+        if not layer.get("enabled", True):
+            continue
+        ov_id = layer.get("overlay_id")
+        if not ov_id:
+            continue
+        ov = overlays.get(ov_id, image_id=image_id)
+        if ov is None:
+            continue
+        if full_res:
+            ov_lin = ov.full_image.astype(np.float32) / 65535.0
+        else:
+            ov_lin = ov.preview_base
+        resolved.append((ov_lin, layer))
+    return resolved
+
+
 def render_preview(
     cached: CachedImage,
     edits: Iterable[dict[str, Any]],
     mask_layers: Iterable[dict[str, Any]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
+    double_exposure_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, int, int, int]:
-    """Apply global edits, heal strokes, and mask layers to 1200px preview base."""
+    """Apply global edits, heal, masks, double exposures, and film/grain."""
     edits_list = list(edits)
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
+    resolved_de = _resolve_double_exposure_layers(
+        cached.image_id, double_exposure_layers, full_res=False
+    )
     start = time.perf_counter()
 
     edited = apply_full_pipeline(
-        cached.preview_base, edits_list, resolved_masks, heal_layers=heal_layers
+        cached.preview_base,
+        edits_list,
+        resolved_masks,
+        heal_layers=heal_layers,
+        double_exposure_layers=resolved_de,
     )
     if has_geometry_edits(edits_list):
         edited = _downsample_linear_f32(edited, MAX_PREVIEW_EDGE)
@@ -381,11 +501,19 @@ def render_ai_preview_jpegs(
     max_edge: int = 1024,
     quality: int = 75,
     heal_layers: Iterable[dict[str, Any]] = (),
+    double_exposure_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, Optional[bytes]]:
     """Render clean <=1024px preview and optional red-overlay mask preview for Gemini."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
+    resolved_de = _resolve_double_exposure_layers(
+        cached.image_id, double_exposure_layers, full_res=False
+    )
     edited = apply_full_pipeline(
-        cached.preview_base, list(edits), resolved_masks, heal_layers=heal_layers
+        cached.preview_base,
+        list(edits),
+        resolved_masks,
+        heal_layers=heal_layers,
+        double_exposure_layers=resolved_de,
     )
     compact = _downsample_linear_f32(edited, max_edge)
     clean_jpeg = encode_preview_jpeg(compact, quality=quality)
@@ -406,15 +534,24 @@ def export_full_resolution(
     fmt: str,
     mask_layers: Iterable[dict[str, Any]] = (),
     heal_layers: Iterable[dict[str, Any]] = (),
+    double_exposure_layers: Iterable[dict[str, Any]] = (),
 ) -> tuple[bytes, str, str, int, int, int]:
-    """Apply global edits, heal strokes, and mask layers to full-res 16-bit array."""
+    """Apply full stack (including double exposures & film grain) at full resolution."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
+    resolved_de = _resolve_double_exposure_layers(
+        cached.image_id, double_exposure_layers, full_res=True
+    )
     start = time.perf_counter()
     full_f32 = cached.full_image.astype(np.float32) / 65535.0
     edited = apply_full_pipeline(
-        full_f32, edits, resolved_masks, heal_layers=heal_layers
+        full_f32,
+        edits,
+        resolved_masks,
+        heal_layers=heal_layers,
+        double_exposure_layers=resolved_de,
     )
     del full_f32
+    del resolved_de
 
     out_h, out_w = edited.shape[:2]
     stem = Path(cached.filename).stem or "rawseed"
