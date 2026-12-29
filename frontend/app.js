@@ -2889,7 +2889,17 @@
   exportJpegBtn.addEventListener("click", () => runExport("jpeg"));
   exportTiffBtn.addEventListener("click", () => runExport("tiff"));
 
-  window.addEventListener("resize", syncStageSize);
+  const scheduleStageSync = () => {
+    requestAnimationFrame(() => {
+      syncStageSize();
+      setTimeout(syncStageSize, 120);
+    });
+  };
+  window.addEventListener("resize", scheduleStageSync);
+  window.addEventListener("orientationchange", scheduleStageSync);
+  if (typeof ResizeObserver !== "undefined" && viewer) {
+    new ResizeObserver(() => requestAnimationFrame(syncStageSize)).observe(viewer);
+  }
 
   // Preload central tool registry on boot.
   loadToolRegistry().catch((err) => {
