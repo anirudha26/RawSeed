@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import base64
+import gc
+import hashlib
 import io
+import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -38,6 +42,51 @@ OVERLAY_EXTENSIONS = SUPPORTED_EXTENSIONS | PNG_EXTENSIONS
 
 MAX_PREVIEW_EDGE = 1200
 ORIGINAL_PREVIEW_JPEG_QUALITY = 90
+CACHE_DIR = Path("/tmp/rawseed_cache") if os.name != "nt" else Path(tempfile.gettempdir()) / "rawseed_cache"
+CACHE_MAX_ITEMS = 4
+CACHE_TTL_SECONDS = 600.0  # 10-minute idle TTL eviction
+
+
+def _sanitize_session_id(raw: str | None) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", (raw or "").strip())[:64]
+    return cleaned or "default"
+
+
+def _ensure_cache_dir() -> Path:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    return CACHE_DIR
+
+
+def _write_memmap_uint16(array: np.ndarray, session_id: str, image_id: str) -> tuple[np.memmap, Path]:
+    """Persist a linear uint16 buffer onto disk-backed np.memmap (.dat) in CACHE_DIR."""
+    cache_dir = _ensure_cache_dir()
+    sid = _sanitize_session_id(session_id)
+    path = cache_dir / f"{sid}_{image_id}.dat"
+    src = np.ascontiguousarray(array, dtype=np.uint16)
+    mm = np.memmap(path, dtype=np.uint16, mode="w+", shape=src.shape)
+    np.copyto(mm, src)
+    mm.flush()
+    del mm
+    ro = np.memmap(path, dtype=np.uint16, mode="r", shape=src.shape)
+    return ro, path
+
+
+def _release_memmap(arr: np.ndarray | None, path: Path | None) -> None:
+    """Close np.memmap handle + gc.collect() BEFORE os.remove() so Windows never throws WinError 32."""
+    if arr is not None:
+        mmap_obj = getattr(arr, "_mmap", None)
+        if mmap_obj is not None:
+            try:
+                mmap_obj.close()
+            except Exception:
+                pass
+        del arr
+        gc.collect()
+    if path is not None and path.exists():
+        try:
+            os.remove(path)
+        except OSError:
+            pass
 
 
 class UnsupportedFormatError(ValueError):
@@ -267,6 +316,9 @@ class CachedImage:
     memory_mb: float
     decode_ms: int
     exif_caption: str = ""
+    session_id: str = "default"
+    memmap_path: Path | None = None
+    last_access: float = 0.0
 
     def to_metadata(self) -> dict:
         return {
@@ -288,34 +340,102 @@ class CachedImage:
 
 
 class ImageCache:
-    """Thread-safe multi-user LRU image cache (up to 6 images / bounded RAM)."""
+    """Bounded disk-backed uint16 memmap LRU cache (1/session, max 4 total, 10m TTL)."""
 
-    def __init__(self, max_items: int = 6) -> None:
+    def __init__(
+        self,
+        max_items: int = CACHE_MAX_ITEMS,
+        ttl_seconds: float = CACHE_TTL_SECONDS,
+    ) -> None:
         self._lock = threading.Lock()
         self._max_items = max(1, int(max_items))
+        self._ttl_seconds = max(30.0, float(ttl_seconds))
         self._items: dict[str, CachedImage] = {}
+        self._cleanup_orphan_files()
+
+    def _cleanup_orphan_files(self) -> None:
+        """Delete stale .dat/.u16 buffers left over from previous server runs."""
+        if not CACHE_DIR.exists():
+            return
+        now = time.time()
+        for pat in ("*.dat", "*.u16"):
+            for f in CACHE_DIR.glob(pat):
+                try:
+                    if now - f.stat().st_mtime > self._ttl_seconds:
+                        os.remove(f)
+                except OSError:
+                    pass
+
+    def clear_all(self) -> None:
+        """Close every active memmap handle and unlink temp files cleanly on shutdown."""
+        with self._lock:
+            for image_id in list(self._items.keys()):
+                self._evict_entry(image_id)
+
+    def _evict_entry(self, image_id: str) -> None:
+        old = self._items.pop(image_id, None)
+        if old is not None:
+            _release_memmap(old.full_image, old.memmap_path)
+        masks.clear_for_image(image_id)
+        overlays.clear_for_image(image_id)
+
+    def _prune_expired_locked(self, now: float) -> None:
+        expired = [
+            iid
+            for iid, img in self._items.items()
+            if (now - (img.last_access or now)) > self._ttl_seconds
+        ]
+        for iid in expired:
+            self._evict_entry(iid)
 
     def set(self, image: CachedImage) -> None:
+        now = time.monotonic()
+        image.last_access = now
+        image.session_id = _sanitize_session_id(image.session_id)
         with self._lock:
+            self._prune_expired_locked(now)
+            # Enforce at most 1 full-res buffer per X-Session-ID.
+            same_session = [
+                iid
+                for iid, img in self._items.items()
+                if img.session_id == image.session_id and iid != image.image_id
+            ]
+            for iid in same_session:
+                self._evict_entry(iid)
+
             self._items.pop(image.image_id, None)
             self._items[image.image_id] = image
             while len(self._items) > self._max_items:
                 oldest_id = next(iter(self._items))
-                self._items.pop(oldest_id, None)
-                masks.clear_for_image(oldest_id)
-                overlays.clear_for_image(oldest_id)
+                self._evict_entry(oldest_id)
 
     def get(self, image_id: str) -> Optional[CachedImage]:
+        now = time.monotonic()
         with self._lock:
+            self._prune_expired_locked(now)
             img = self._items.get(image_id)
             if img is not None:
-                # Refresh LRU position
+                img.last_access = now
                 self._items.pop(image_id, None)
                 self._items[image_id] = img
             return img
 
+    def stats(self) -> dict[str, Any]:
+        now = time.monotonic()
+        with self._lock:
+            self._prune_expired_locked(now)
+            total_mb = round(sum(img.memory_mb for img in self._items.values()), 1)
+            return {
+                "active_entries": len(self._items),
+                "max_entries": self._max_items,
+                "ttl_seconds": int(self._ttl_seconds),
+                "cache_dir": str(CACHE_DIR),
+                "total_disk_mb": total_mb,
+            }
+
     def has_image(self) -> bool:
         with self._lock:
+            self._prune_expired_locked(time.monotonic())
             return bool(self._items)
 
 
@@ -486,7 +606,7 @@ masks = MaskStore()
 overlays = OverlayStore()
 
 
-def decode_and_cache(filename: str, data: bytes) -> CachedImage:
+def decode_and_cache(filename: str, data: bytes, session_id: str = "default") -> CachedImage:
     """Validate, decode to 16-bit linear RGB, build 1200px preview base, and cache."""
     ext = validate_extension(filename)
     if not data:
@@ -519,13 +639,18 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
 
     height, width = linear16.shape[:2]
     preview_h, preview_w = preview_base.shape[:2]
+    image_id = uuid.uuid4().hex
+    sid = _sanitize_session_id(session_id)
+    memmap_arr, memmap_path = _write_memmap_uint16(linear16, sid, image_id)
     memory_mb = (linear16.nbytes + preview_base.nbytes) / (1024.0 * 1024.0)
+    del linear16
+    gc.collect()
 
     cached = CachedImage(
-        image_id=uuid.uuid4().hex,
+        image_id=image_id,
         filename=Path(filename).name,
         format=fmt,
-        full_image=linear16,
+        full_image=memmap_arr,
         preview_base=preview_base,
         preview_jpeg=preview_bytes,
         width=width,
@@ -537,6 +662,8 @@ def decode_and_cache(filename: str, data: bytes) -> CachedImage:
         memory_mb=memory_mb,
         decode_ms=elapsed_ms,
         exif_caption=exif_caption,
+        session_id=sid,
+        memmap_path=memmap_path,
     )
     cache.set(cached)
     return cached
@@ -551,6 +678,7 @@ def decode_raw_sensor_and_cache(
     bit_depth: int = 16,
     endianness: str = "little",
     bayer_pattern: str = "RGGB",
+    session_id: str = "default",
 ) -> CachedImage:
     """Decode a headerless raw sensor binary dump via numpy.fromfile + cv2 demosaic."""
     if not data:
@@ -620,13 +748,18 @@ def decode_raw_sensor_and_cache(
     preview_base = _build_preview_base_f32(linear16, MAX_PREVIEW_EDGE)
     preview_bytes = _encode_original_preview(preview_base)
     elapsed_ms = int(round((time.perf_counter() - start) * 1000))
+    image_id = uuid.uuid4().hex
+    sid = _sanitize_session_id(session_id)
+    memmap_arr, memmap_path = _write_memmap_uint16(linear16, sid, image_id)
     memory_mb = (linear16.nbytes + preview_base.nbytes) / (1024.0 * 1024.0)
+    del linear16
+    gc.collect()
 
     cached = CachedImage(
-        image_id=uuid.uuid4().hex,
+        image_id=image_id,
         filename=Path(filename).name,
         format=f"RAW-{bit_depth}b-{pattern}",
-        full_image=linear16,
+        full_image=memmap_arr,
         preview_base=preview_base,
         preview_jpeg=preview_bytes,
         width=width,
@@ -638,6 +771,8 @@ def decode_raw_sensor_and_cache(
         memory_mb=memory_mb,
         decode_ms=elapsed_ms,
         exif_caption=f"Sensor RAW · {width}×{height} · {bit_depth}-bit · {pattern}",
+        session_id=sid,
+        memmap_path=memmap_path,
     )
     cache.set(cached)
     return cached
@@ -645,9 +780,9 @@ def decode_raw_sensor_and_cache(
 
 def _resolve_mask_layers(
     image_id: str, mask_layers: Iterable[dict[str, Any]]
-) -> list[tuple[np.ndarray, list[dict[str, Any]], float]]:
-    """Resolve enabled mask layer dicts into (mask_u8, edits, feather) tuples."""
-    resolved: list[tuple[np.ndarray, list[dict[str, Any]], float]] = []
+) -> list[tuple[np.ndarray, list[dict[str, Any]], float, float, float, float]]:
+    """Resolve enabled mask layer dicts into (mask_u8, edits, feather, luma_min, luma_max, luma_feather)."""
+    resolved: list[tuple[np.ndarray, list[dict[str, Any]], float, float, float, float]] = []
     for layer in mask_layers:
         if not layer.get("enabled", True):
             continue
@@ -659,8 +794,33 @@ def _resolve_mask_layers(
             continue
         layer_edits = list(layer.get("edits") or [])
         feather = float(layer.get("feather", 0.0))
-        resolved.append((mask_u8, layer_edits, feather))
+        l_min = float(layer.get("luma_min", 0.0))
+        l_max = float(layer.get("luma_max", 1.0))
+        l_fth = float(layer.get("luma_feather", 0.15))
+        resolved.append((mask_u8, layer_edits, feather, l_min, l_max, l_fth))
     return resolved
+
+
+def compute_provenance_sha256(
+    sensor_arr: np.ndarray,
+    edits: Iterable[dict[str, Any]],
+    extra_layers: dict[str, Any] | None = None,
+) -> str:
+    """Compute deterministic SHA-256 fingerprint of sensor buffer + edit recipe JSON."""
+    h = hashlib.sha256()
+    h.update(f"{sensor_arr.shape}|{sensor_arr.dtype}|".encode("ascii"))
+    # Strided deterministic sample keeps hashing sub-millisecond on 45MP sensors.
+    flat = sensor_arr.ravel()
+    stride = max(1, flat.size // 65536)
+    h.update(np.ascontiguousarray(flat[::stride]).tobytes())
+    recipe_json = json.dumps(
+        {"edits": list(edits), "extra": extra_layers or {}},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    h.update(recipe_json.encode("utf-8"))
+    return h.hexdigest()
 
 
 def _resolve_double_exposure_layers(
@@ -762,6 +922,59 @@ def render_ai_preview_jpegs(
     return clean_jpeg, overlay_jpeg
 
 
+def _cover_crop_and_resize(arr: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
+    """Center cover-crop and resize float32 linear RGB cleanly without distortion."""
+    h, w = arr.shape[:2]
+    src_ratio = w / float(max(1, h))
+    dst_ratio = target_w / float(max(1, target_h))
+    if src_ratio > dst_ratio:
+        new_w = max(1, int(round(h * dst_ratio)))
+        x0 = (w - new_w) // 2
+        cropped = arr[:, x0 : x0 + new_w]
+    else:
+        new_h = max(1, int(round(w / dst_ratio)))
+        y0 = (h - new_h) // 2
+        cropped = arr[y0 : y0 + new_h, :]
+    interp = cv2.INTER_AREA if (target_w < cropped.shape[1] or target_h < cropped.shape[0]) else cv2.INTER_CUBIC
+    return np.ascontiguousarray(cv2.resize(cropped, (target_w, target_h), interpolation=interp), dtype=np.float32)
+
+
+def _encode_web_jpeg_under_2mb(arr: np.ndarray, max_edge: int = 2048, max_bytes: int = 2_000_000) -> tuple[bytes, int, int]:
+    """Aspect-preserving resize + adaptive JPEG quality guaranteed under 2 MB."""
+    h, w = arr.shape[:2]
+    if max(h, w) > max_edge:
+        sc = float(max_edge) / float(max(h, w))
+        nw = max(1, int(round(w * sc)))
+        nh = max(1, int(round(h * sc)))
+        work = cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_AREA)
+    else:
+        work = arr
+    oh, ow = work.shape[:2]
+    for q in (90, 82, 74, 64, 52):
+        data = encode_export_jpeg(work, quality=q)
+        if len(data) <= max_bytes:
+            return data, ow, oh
+    return encode_export_jpeg(work, quality=42), ow, oh
+
+
+def _encode_tiff16_300dpi(arr: np.ndarray) -> bytes:
+    """Lossless zlib-compressed 16-bit RGB TIFF tagged at 300 DPI for print."""
+    import tifffile
+
+    srgb = linear_to_srgb(np.clip(arr, 0.0, 1.0))
+    rgb16 = np.clip(np.rint(srgb * 65535.0), 0, 65535).astype(np.uint16)
+    buf = io.BytesIO()
+    tifffile.imwrite(
+        buf,
+        rgb16,
+        photometric="rgb",
+        compression="zlib",
+        resolution=(300.0, 300.0),
+        resolutionunit="INCH",
+    )
+    return buf.getvalue()
+
+
 def export_full_resolution(
     cached: CachedImage,
     edits: Iterable[dict[str, Any]],
@@ -770,38 +983,270 @@ def export_full_resolution(
     heal_layers: Iterable[dict[str, Any]] = (),
     double_exposure_layers: Iterable[dict[str, Any]] = (),
     extra_layers: dict[str, Any] | None = None,
+    preset: str = "full",
 ) -> tuple[bytes, str, str, int, int, int]:
-    """Apply full stack (incl. curves/hsl/grade/selective/perspective/frames) at full res."""
+    """Apply full stack at full res, optionally formatted to a smart export preset."""
     resolved_masks = _resolve_mask_layers(cached.image_id, mask_layers)
     resolved_de = _resolve_double_exposure_layers(
         cached.image_id, double_exposure_layers, full_res=True
     )
+    edits_list = list(edits)
+    prov_sha = compute_provenance_sha256(cached.full_image, edits_list, extra_layers)
+    prov_note = f"RawSeed Pure-Math Provenance | Zero-AI | SHA256:{prov_sha[:16]}"
     start = time.perf_counter()
-    full_f32 = cached.full_image.astype(np.float32) / 65535.0
+    # Single-allocation in-place scale from uint16 memmap -> float32 linear [0, 1].
+    full_f32 = cached.full_image.astype(np.float32)
+    np.multiply(full_f32, np.float32(1.0 / 65535.0), out=full_f32)
     edited = apply_full_pipeline(
         full_f32,
-        edits,
+        edits_list,
         resolved_masks,
         heal_layers=heal_layers,
         double_exposure_layers=resolved_de,
         extra_layers=extra_layers,
         exif_caption=cached.exif_caption or f"{cached.width}×{cached.height} · {cached.format}",
+        owns_input=True,
     )
     del full_f32
     del resolved_de
 
-    out_h, out_w = edited.shape[:2]
     stem = Path(cached.filename).stem or "rawseed"
+    p = (preset or "full").lower()
 
-    if fmt == "tiff":
-        payload = encode_export_tiff16(edited)
-        media_type = "image/tiff"
-        out_name = f"{stem}_edited.tif"
+    if p == "ig_portrait":
+        sized = _cover_crop_and_resize(edited, 1080, 1350)
+        payload = encode_export_jpeg(sized, quality=92, provenance=prov_note)
+        out_h, out_w = sized.shape[:2]
+        media_type, out_name = "image/jpeg", f"{stem}_ig4x5.jpg"
+    elif p == "story_9x16":
+        sized = _cover_crop_and_resize(edited, 1080, 1920)
+        payload = encode_export_jpeg(sized, quality=92, provenance=prov_note)
+        out_h, out_w = sized.shape[:2]
+        media_type, out_name = "image/jpeg", f"{stem}_story9x16.jpg"
+    elif p == "web_2mb":
+        payload, out_w, out_h = _encode_web_jpeg_under_2mb(edited)
+        media_type, out_name = "image/jpeg", f"{stem}_web.jpg"
+    elif p == "print_300dpi":
+        out_h, out_w = edited.shape[:2]
+        payload = _encode_tiff16_300dpi(edited)
+        media_type, out_name = "image/tiff", f"{stem}_print300dpi.tif"
+    elif fmt == "tiff":
+        out_h, out_w = edited.shape[:2]
+        payload = encode_export_tiff16(edited, provenance=prov_note)
+        media_type, out_name = "image/tiff", f"{stem}_edited.tif"
     else:
-        payload = encode_export_jpeg(edited)
-        media_type = "image/jpeg"
-        out_name = f"{stem}_edited.jpg"
+        out_h, out_w = edited.shape[:2]
+        payload = encode_export_jpeg(edited, provenance=prov_note)
+        media_type, out_name = "image/jpeg", f"{stem}_edited.jpg"
 
     del edited
+    del resolved_masks
+    gc.collect()
     elapsed_ms = int(round((time.perf_counter() - start) * 1000))
-    return payload, media_type, out_name, out_w, out_h, elapsed_ms
+    return payload, media_type, out_name, out_w, out_h, elapsed_ms, prov_sha
+
+
+def process_batch_to_zip(
+    files: list[tuple[str, bytes]],
+    edits: Iterable[dict[str, Any]],
+    extra_layers: dict[str, Any] | None = None,
+    fmt: str = "jpeg",
+    preset: str = "full",
+) -> tuple[bytes, int, list[str]]:
+    """Apply current edit stack & watermark one photo at a time into a single .ZIP."""
+    import zipfile
+
+    if not files:
+        raise ImageDecodeError("No photos provided for batch export.")
+    if len(files) > 25:
+        raise ImageDecodeError("Batch export supports up to 25 photos at a time.")
+
+    zip_buf = io.BytesIO()
+    used_names: dict[str, int] = {}
+    errors: list[str] = []
+    exported = 0
+    edits_list = list(edits)
+    p = (preset or "full").lower()
+
+    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_STORED) as zf:
+        for filename, data in files:
+            try:
+                ext = validate_extension(filename)
+                if not data:
+                    raise ImageDecodeError("Empty file.")
+                if ext in RAW_EXTENSIONS:
+                    linear16 = _decode_raw_to_linear16(data)
+                    fmt_tag = ext.lstrip(".").upper()
+                else:
+                    linear16 = _decode_raster_to_linear16(data)
+                    fmt_tag = "JPG"
+
+                exif_cap = _extract_exif_caption(data, ext)
+                h, w = linear16.shape[:2]
+                full_f32 = linear16.astype(np.float32) / 65535.0
+                del linear16
+
+                edited = apply_full_pipeline(
+                    full_f32,
+                    edits_list,
+                    (),
+                    extra_layers=extra_layers,
+                    exif_caption=exif_cap or f"{w}×{h} · {fmt_tag}",
+                )
+                del full_f32
+
+                stem = Path(filename).stem or "rawseed"
+                if p == "ig_portrait":
+                    sized = _cover_crop_and_resize(edited, 1080, 1350)
+                    payload = encode_export_jpeg(sized, quality=92)
+                    out_name = f"{stem}_ig4x5.jpg"
+                elif p == "story_9x16":
+                    sized = _cover_crop_and_resize(edited, 1080, 1920)
+                    payload = encode_export_jpeg(sized, quality=92)
+                    out_name = f"{stem}_story9x16.jpg"
+                elif p == "web_2mb":
+                    payload, _, _ = _encode_web_jpeg_under_2mb(edited)
+                    out_name = f"{stem}_web.jpg"
+                elif p == "print_300dpi":
+                    payload = _encode_tiff16_300dpi(edited)
+                    out_name = f"{stem}_print300dpi.tif"
+                elif fmt == "tiff":
+                    payload = encode_export_tiff16(edited)
+                    out_name = f"{stem}_edited.tif"
+                else:
+                    payload = encode_export_jpeg(edited)
+                    out_name = f"{stem}_edited.jpg"
+                del edited
+
+                # Avoid duplicate filenames inside the zip archive.
+                count = used_names.get(out_name, 0)
+                used_names[out_name] = count + 1
+                if count > 0:
+                    st, ex = Path(out_name).stem, Path(out_name).suffix
+                    out_name = f"{st}_{count + 1}{ex}"
+
+                zf.writestr(out_name, payload)
+                del payload
+                gc.collect()
+                exported += 1
+            except Exception as exc:
+                errors.append(f"{filename}: {exc}")
+
+    if exported == 0:
+        raise ImageDecodeError("All batch files failed to process: " + "; ".join(errors[:3]))
+
+    return zip_buf.getvalue(), exported, errors
+
+
+def generate_contact_sheet(
+    files: list[tuple[str, bytes]],
+    layout: str = "3x2",
+    theme: str = "paper",
+    show_captions: bool = True,
+    title: str = "RAWSEED CONTACT SHEET",
+) -> bytes:
+    """Compose up to 12 uploaded photos into a crisp analog contact-sheet JPEG."""
+    from PIL import ImageDraw, ImageFont
+    from backend.tools.base import linear_to_srgb
+
+    if not files:
+        raise ImageDecodeError("Select at least one photo for the contact sheet.")
+    if len(files) > 12:
+        raise ImageDecodeError("Contact sheet supports up to 12 photos at a time.")
+
+    grid_map = {"2x2": (2, 2), "3x2": (3, 2), "3x3": (3, 3), "4x3": (4, 3)}
+    cols, rows = grid_map.get(layout, (3, 2))
+    max_slots = cols * rows
+    use_files = files[:max_slots]
+
+    cell_w, cell_h = 640, 480
+    gutter = 24
+    outer = 42
+    cap_h = 34 if show_captions else 0
+    header_h = 74
+
+    sheet_w = outer * 2 + cols * cell_w + (cols - 1) * gutter
+    sheet_h = outer * 2 + header_h + rows * (cell_h + cap_h) + (rows - 1) * gutter
+
+    is_dark = (theme or "paper").lower() == "dark"
+    bg_rgb = (17, 17, 17) if is_dark else (247, 246, 242)
+    fg_rgb = (247, 246, 242) if is_dark else (17, 17, 17)
+    muted_rgb = (180, 180, 175) if is_dark else (72, 72, 68)
+    empty_rgb = (30, 30, 30) if is_dark else (235, 233, 226)
+
+    sheet = Image.new("RGB", (sheet_w, sheet_h), color=bg_rgb)
+    draw = ImageDraw.Draw(sheet)
+
+    mono_paths = (
+        Path(r"C:\Windows\Fonts\consola.ttf"),
+        Path(r"C:\Windows\Fonts\cour.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"),
+    )
+    bold_paths = (
+        Path(r"C:\Windows\Fonts\arialbd.ttf"),
+        Path(r"C:\Windows\Fonts\segoeuib.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    )
+
+    def _font(cands, size):
+        for p in cands:
+            if p.exists():
+                try:
+                    return ImageFont.truetype(str(p), size=size)
+                except Exception:
+                    continue
+        return ImageFont.load_default()
+
+    title_font = _font(bold_paths, 28)
+    meta_font = _font(mono_paths, 16)
+    cap_font = _font(mono_paths, 14)
+
+    hdr_text = (title or "RAWSEED CONTACT SHEET").strip().upper()[:48]
+    draw.text((outer, outer + 8), hdr_text, fill=fg_rgb, font=title_font)
+    meta_str = f"{cols}x{rows} SHEET · {len(use_files)} FRAMES · PURE MATH"
+    mb = draw.textbbox((0, 0), meta_str, font=meta_font)
+    draw.text((sheet_w - outer - (mb[2] - mb[0]), outer + 18), meta_str, fill=muted_rgb, font=meta_font)
+    draw.line([(outer, outer + header_h - 16), (sheet_w - outer, outer + header_h - 16)], fill=fg_rgb, width=3)
+
+    for idx in range(max_slots):
+        r = idx // cols
+        c = idx % cols
+        x0 = outer + c * (cell_w + gutter)
+        y0 = outer + header_h + r * (cell_h + cap_h + gutter)
+        x1 = x0 + cell_w
+        y1 = y0 + cell_h
+
+        if idx >= len(use_files):
+            draw.rectangle((x0, y0, x1, y1), fill=empty_rgb, outline=fg_rgb, width=2)
+            continue
+
+        filename, data = use_files[idx]
+        try:
+            ext = validate_extension(filename)
+            if ext in RAW_EXTENSIONS:
+                lin16 = _decode_raw_to_linear16(data)
+            else:
+                lin16 = _decode_raster_to_linear16(data)
+            f32 = lin16.astype(np.float32) / 65535.0
+            del lin16
+            cropped = _cover_crop_and_resize(f32, cell_w, cell_h)
+            del f32
+            srgb = linear_to_srgb(np.clip(cropped, 0.0, 1.0))
+            tile = Image.fromarray(np.clip(np.rint(srgb * 255.0), 0, 255).astype(np.uint8), mode="RGB")
+            sheet.paste(tile, (x0, y0))
+        except Exception:
+            draw.rectangle((x0, y0, x1, y1), fill=empty_rgb, outline=fg_rgb, width=2)
+            draw.text((x0 + 18, y0 + cell_h // 2 - 10), "DECODE ERROR", fill=fg_rgb, font=meta_font)
+
+        draw.rectangle((x0, y0, x1, y1), outline=fg_rgb, width=3)
+
+        if show_captions:
+            stem = (Path(filename).name or f"frame_{idx + 1}")[:28]
+            label = f"{idx + 1:02d}  {stem}"
+            draw.text((x0, y1 + 8), label, fill=fg_rgb, font=cap_font)
+
+    out_buf = io.BytesIO()
+    sheet.save(out_buf, format="JPEG", quality=92, subsampling=0, optimize=True)
+    del sheet
+    gc.collect()
+    return out_buf.getvalue()

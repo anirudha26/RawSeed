@@ -102,6 +102,18 @@
   // ---- DOM Elements ----
   const uploadBtn = document.getElementById("upload-btn");
   const editsBtn = document.getElementById("edits-btn");
+  const undoBtn = document.getElementById("undo-btn");
+  const redoBtn = document.getElementById("redo-btn");
+  const splitBtn = document.getElementById("split-btn");
+  const beforeImg = document.getElementById("before-img");
+  const splitDivider = document.getElementById("split-divider");
+  const splitHandle = document.getElementById("split-handle");
+  let isSplitMode = false;
+  let splitPct = 50;
+  let historyStack = [];
+  let historyIdx = -1;
+  let isRestoringHistory = false;
+  const MAX_HISTORY = 40;
   const editsBadge = document.getElementById("edits-badge");
   const exportBtn = document.getElementById("export-btn");
   const fileInput = document.getElementById("file-input");
@@ -159,13 +171,7 @@
   let sliderPendingDone = false;
   let sliderSavedTimer = null;
   const sliderCenterTick = document.getElementById("slider-center-tick");
-  const sliderSuggestSpot = document.getElementById("slider-suggest-spot");
-  const meterMentorStrip = document.getElementById("meter-mentor-strip");
-  const mentorStatusBadge = document.getElementById("mentor-status-badge");
-  const mentorTipText = document.getElementById("mentor-tip-text");
-  const mentorApplyBtn = document.getElementById("mentor-apply-btn");
   const activeSliderWrap = document.getElementById("active-slider-wrap");
-  let meterAdvice = null;
   const sliderFill = document.getElementById("slider-fill");
   const sliderBubble = document.getElementById("slider-bubble");
   const activeSlider = document.getElementById("active-slider");
@@ -725,6 +731,9 @@
         mask_id: s.maskId,
         enabled: true,
         feather: Number(s.feather || 0),
+        luma_min: Number.isFinite(Number(s.lumaMin)) ? Number(s.lumaMin) : 0.0,
+        luma_max: Number.isFinite(Number(s.lumaMax)) ? Number(s.lumaMax) : 1.0,
+        luma_feather: Number.isFinite(Number(s.lumaFeather)) ? Number(s.lumaFeather) : 0.15,
         edits: s.changes.map((chg, idx) => ({
           id: `${s.id}-e-${idx}`,
           type: chg.slider,
@@ -991,8 +1000,8 @@
   function syncStageSize() {
     if (!imageMeta || !previewImg.naturalWidth || !previewImg.naturalHeight) return;
     const rect = viewer.getBoundingClientRect();
-    const padX = 20;
-    const padY = 38;
+    const padX = 12;
+    const padY = 16;
     const availW = Math.max(1, rect.width - padX);
     const availH = Math.max(1, rect.height - padY);
     const imgRatio = previewImg.naturalWidth / previewImg.naturalHeight;
@@ -1008,6 +1017,21 @@
     ensureHealCanvasSize();
   }
 
+  function syncSplitUI() {
+    if (!beforeImg || !splitDivider || !splitBtn) return;
+    const show = Boolean(isSplitMode && imageMeta && originalBlobUrl && !isComparing);
+    splitBtn.classList.toggle("active", isSplitMode);
+    splitBtn.setAttribute("aria-pressed", String(isSplitMode));
+    beforeImg.hidden = !show;
+    splitDivider.hidden = !show;
+    if (!show) return;
+    if (beforeImg.src !== originalBlobUrl) beforeImg.src = originalBlobUrl;
+    const pct = Math.max(2, Math.min(98, splitPct));
+    beforeImg.style.clipPath = `inset(0 ${(100 - pct).toFixed(2)}% 0 0)`;
+    splitDivider.style.left = `${pct.toFixed(2)}%`;
+    if (splitHandle) splitHandle.setAttribute("aria-valuenow", String(Math.round(pct)));
+  }
+
   function updateDisplayedImage() {
     if (!imageMeta) return;
     if (isComparing && originalBlobUrl) {
@@ -1017,6 +1041,7 @@
       previewImg.src = renderedBlobUrl || originalBlobUrl;
       comparePill.hidden = true;
     }
+    syncSplitUI();
   }
 
   function updateCropBoxUI() {
@@ -1098,8 +1123,8 @@
 
   const PRO_CATS = ["curves", "hsl", "grade", "selective", "perspective", "frames"];
   const STYLE_CATS = [
-    "bokeh", "bloom", "halation", "chromatic_aberration", "glamour_glow", "motion_blur",
-    "bw_darkroom", "drama", "hdr_scape", "vintage", "retrolux", "noir", "grunge", "text_overlay", "signature",
+    "lut3d", "bokeh", "tilt_shift", "starburst", "anamorphic_flare", "bloom", "halation", "chromatic_aberration", "glamour_glow", "motion_blur",
+    "bw_darkroom", "drama", "hdr_scape", "vintage", "retrolux", "noir", "grunge", "text_overlay", "signature", "palette_frame",
   ];
   const CUSTOM_CATS = ["crop", "brush", "heal", "film", "blend", ...PRO_CATS, ...STYLE_CATS];
   const proState = {
@@ -1110,13 +1135,111 @@
     perspective: { enabled: true, vertical: 0, horizontal: 0, rotate: 0 },
     frames: { enabled: true, style: "none", width: 6, caption: false },
   };
-  let extraBuilder = () => ({});
+  let extraBuilder = () => {
+    const agx = window.RawSeedAgx?.getValue ? window.RawSeedAgx.getValue() : 0;
+    return agx >= 0.5 ? { agx_rolloff: agx } : {};
+  };
+
+  // ---- Step 4: Full-Stack Undo / Redo History ----
+  function syncUndoRedoButtons() {
+    if (undoBtn) undoBtn.disabled = !imageMeta || historyIdx <= 0;
+    if (redoBtn) redoBtn.disabled = !imageMeta || historyIdx >= historyStack.length - 1;
+  }
+
+  function makeHistorySnapshot() {
+    const styleSnap = window.RawSeedStyle?.getSnapshot ? window.RawSeedStyle.getSnapshot() : null;
+    const lutSnap = window.RawSeedLuts?.getSnapshot ? window.RawSeedLuts.getSnapshot() : null;
+    return JSON.stringify({
+      editStack,
+      proState,
+      styleSnap,
+      lutSnap,
+    });
+  }
+
+  function resetHistory() {
+    historyStack = imageMeta ? [makeHistorySnapshot()] : [];
+    historyIdx = historyStack.length - 1;
+    syncUndoRedoButtons();
+  }
+
+  function recordHistoryPoint() {
+    if (!imageMeta || isRestoringHistory) return;
+    const snap = makeHistorySnapshot();
+    if (historyIdx >= 0 && historyStack[historyIdx] === snap) return;
+    if (historyIdx < historyStack.length - 1) {
+      historyStack = historyStack.slice(0, historyIdx + 1);
+    }
+    historyStack.push(snap);
+    if (historyStack.length > MAX_HISTORY) {
+      historyStack.shift();
+    }
+    historyIdx = historyStack.length - 1;
+    syncUndoRedoButtons();
+  }
+
+  function applyHistorySnapshot(snapStr) {
+    if (!snapStr) return;
+    isRestoringHistory = true;
+    try {
+      const parsed = JSON.parse(snapStr);
+      // Preserve live blob URLs for any Double Exposure layers still in memory.
+      const prevUrls = new Map();
+      editStack.forEach((s) => {
+        if (s.type === "double_exposure" && s.overlayId && s.previewBlobUrl) {
+          prevUrls.set(s.overlayId, s.previewBlobUrl);
+        }
+      });
+      editStack = Array.isArray(parsed.editStack) ? parsed.editStack : [];
+      editStack.forEach((s) => {
+        if (s.type === "double_exposure" && s.overlayId && prevUrls.has(s.overlayId)) {
+          s.previewBlobUrl = prevUrls.get(s.overlayId);
+        }
+      });
+      if (parsed.proState && typeof parsed.proState === "object") {
+        Object.keys(proState).forEach((k) => {
+          if (k in parsed.proState) proState[k] = parsed.proState[k];
+        });
+      }
+      if (parsed.styleSnap && window.RawSeedStyle?.applySnapshot) {
+        window.RawSeedStyle.applySnapshot(parsed.styleSnap);
+      }
+      if (parsed.lutSnap && window.RawSeedLuts?.applySnapshot) {
+        window.RawSeedLuts.applySnapshot(parsed.lutSnap);
+      }
+      if (PRO_CATS.includes(activeCategory) && window.RawSeedPro?.onSelectCategory) {
+        window.RawSeedPro.onSelectCategory(activeCategory);
+      }
+      syncActiveSlider();
+      if (activeCategory === "crop") syncCropControls();
+      if (activeCategory === "film") syncFilmControls();
+      if (activeCategory === "blend") syncBlendControls();
+      updateIndicators();
+      executeRender();
+    } finally {
+      isRestoringHistory = false;
+      syncUndoRedoButtons();
+    }
+  }
+
+  function undoEdit() {
+    if (!imageMeta || historyIdx <= 0) return;
+    historyIdx -= 1;
+    applyHistorySnapshot(historyStack[historyIdx]);
+  }
+
+  function redoEdit() {
+    if (!imageMeta || historyIdx >= historyStack.length - 1) return;
+    historyIdx += 1;
+    applyHistorySnapshot(historyStack[historyIdx]);
+  }
 
   // ---- Render Engine (throttled + AbortController) ----
   function scheduleRender(immediate = false) {
     if (!imageMeta) return;
     clearTimeout(renderTimer);
     if (immediate) {
+      recordHistoryPoint();
       executeRender();
     } else {
       renderTimer = setTimeout(executeRender, 75);
@@ -1206,9 +1329,6 @@
       btn.textContent = TOOLS[toolKey].label;
       if (toolKey === activeTool) btn.classList.add("active");
       if (isToolModified(toolKey)) btn.classList.add("modified");
-      const adv = meterAdvice?.meters?.[toolKey];
-      if (adv?.required === "required") btn.classList.add("needs-fix");
-      else if (adv?.required === "optional") btn.classList.add("has-opt");
       btn.addEventListener("click", () => selectTool(toolKey));
       toolStrip.appendChild(btn);
     });
@@ -1303,81 +1423,9 @@
       sliderDoneBtn.textContent = "✓ Done";
     }
     updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
-    syncMeterAdvisorUI(activeTool, val);
     toolStrip.querySelectorAll(".tool-chip").forEach((c) => {
       c.classList.toggle("active", c.dataset.tool === activeTool);
     });
-  }
-
-  function syncMeterAdvisorUI(toolKey, currentVal) {
-    if (!sliderSuggestSpot || !meterMentorStrip) return;
-    const adv = meterAdvice?.meters?.[toolKey];
-    const spec = TOOLS[toolKey];
-    if (!adv || !spec) {
-      sliderSuggestSpot.hidden = true;
-      meterMentorStrip.hidden = true;
-      return;
-    }
-
-    const min = Number(spec.min);
-    const max = Number(spec.max);
-    const sug = Math.max(min, Math.min(max, Number(adv.suggested)));
-    const span = max - min || 1;
-    const t = Math.max(0, Math.min(1, (sug - min) / span));
-
-    // Place the glowing suggestion spot directly on the precision meter ruler.
-    sliderSuggestSpot.style.left = `calc(7px + ${t.toFixed(4)} * (100% - 14px))`;
-    sliderSuggestSpot.className = `slider-suggest-spot is-${adv.required}`;
-    sliderSuggestSpot.title = `Suggested: ${spec.fmt(sug)} (${adv.required}) — tap to apply`;
-    sliderSuggestSpot.hidden = false;
-
-    const badgeText =
-      adv.required === "required"
-        ? "NEEDED"
-        : adv.required === "optional"
-          ? "OPTIONAL"
-          : "SKIP";
-    mentorStatusBadge.className = `mentor-status-badge is-${adv.required}`;
-    mentorStatusBadge.textContent = badgeText;
-    mentorTipText.textContent = adv.reason || "";
-
-    const diff = Math.abs(Number(currentVal) - sug);
-    if (diff > Math.max(Number(spec.step || 1) * 0.5, 0.02)) {
-      mentorApplyBtn.textContent = adv.required === "skip" && Math.abs(sug) < 1e-4 ? "Reset 0" : `Use ${spec.fmt(sug)}`;
-      mentorApplyBtn.hidden = false;
-    } else {
-      mentorApplyBtn.hidden = true;
-    }
-    meterMentorStrip.hidden = false;
-  }
-
-  function applyMeterSuggestion() {
-    const adv = meterAdvice?.meters?.[activeTool];
-    const spec = TOOLS[activeTool];
-    if (!adv || !spec) return;
-    const sug = Math.max(Number(spec.min), Math.min(Number(spec.max), Number(adv.suggested)));
-    const formatted = spec.fmt(sug);
-    activeSlider.value = String(sug);
-    sliderValue.textContent = formatted;
-    sliderResetHint.hidden = Math.abs(sug) < 1e-4;
-    sliderPendingDone = false;
-    if (sliderDoneBtn) sliderDoneBtn.hidden = true;
-    updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
-    commitScalarEdit(activeTool, sug, true);
-    syncMeterAdvisorUI(activeTool, sug);
-  }
-
-  async function fetchMeterAdvice(imageId) {
-    meterAdvice = null;
-    try {
-      const resp = await fetch(`/api/analyze/${imageId}`, { cache: "no-store" });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (!imageMeta || imageMeta.image_id !== imageId) return;
-      meterAdvice = data;
-      renderToolStrip();
-      syncMeterAdvisorUI(activeTool, getEffectiveScalar(activeTool));
-    } catch (_) {}
   }
 
   function syncCropControls() {
@@ -1770,26 +1818,34 @@
       }
 
       const isMasked = Boolean(targetLayer && targetLayer.maskId);
-      const resp = await fetch("/api/ai-edit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          image_id: imageMeta.image_id,
-          prompt,
-          edits: getSerializedEdits({ includeCrop: true }),
-          mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
-          heal_layers: getSerializedHealLayers(),
-          double_exposure_layers: getSerializedDoubleLayers(),
-          extra_layers: extraBuilder(),
-          current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
-          active_mask_id: isMasked ? targetLayer.maskId : null,
-          active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
-        }),
-      });
+      const vault = window.RawSeedVault;
+      const cachedHit = vault?.getAiCache ? vault.getAiCache(prompt, isMasked) : null;
+      let payload = null;
+      if (cachedHit) {
+        payload = cachedHit;
+      } else {
+        const resp = await fetch("/api/ai-edit", {
+          method: "POST",
+          headers: vault?.getAiHeaders ? vault.getAiHeaders() : { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_id: imageMeta.image_id,
+            prompt,
+            edits: getSerializedEdits({ includeCrop: true }),
+            mask_layers: getSerializedMaskLayers({ excludeId: isMasked ? targetLayer.id : null }),
+            heal_layers: getSerializedHealLayers(),
+            double_exposure_layers: getSerializedDoubleLayers(),
+            extra_layers: extraBuilder(),
+            current_values: isMasked ? getMaskEffectiveValues(targetLayer) : getAllEffectiveValues(),
+            active_mask_id: isMasked ? targetLayer.maskId : null,
+            active_mask_feather: isMasked ? Number(targetLayer.feather || 0) : 0,
+          }),
+        });
 
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(payload.detail || `AI edit failed (HTTP ${resp.status}).`);
+        payload = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(payload.detail || `AI edit failed (HTTP ${resp.status}).`);
+        }
+        if (vault?.setAiCache) vault.setAiCache(prompt, isMasked, payload);
       }
 
       const changes = Array.isArray(payload.changes) ? payload.changes : [];
@@ -2184,7 +2240,12 @@
 
     try {
       await loadToolRegistry();
-      const resp = await fetch("/api/upload", { method: "POST", body: formData });
+      const sid = window.RawSeedVault?.getSessionId ? window.RawSeedVault.getSessionId() : "default";
+      const resp = await fetch("/api/upload", {
+        method: "POST",
+        headers: { "X-Session-ID": sid },
+        body: formData,
+      });
       const payload = await resp.json().catch(() => ({}));
       if (!resp.ok) {
         if (payload && payload.requires_raw_params) {
@@ -2198,7 +2259,30 @@
         throw new Error(payload.detail || `Upload failed (HTTP ${resp.status}).`);
       }
 
+      if (window.RawSeedVault?.saveWorkingRaw) {
+        window.RawSeedVault.saveWorkingRaw(file);
+      }
       await finishImageLoad(payload);
+      if (pendingTemplateId && window.RawSeedTemplates) {
+        const chosenId = pendingTemplateId;
+        pendingTemplateId = null;
+        const tpl = window.RawSeedTemplates.list().find((t) => t.id === chosenId);
+        if (tpl) {
+          aiResponseText.textContent = `Ready to apply ${tpl.name} (${tpl.badge}) — `;
+          aiResponsePills.innerHTML = "";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "mini-btn primary";
+          btn.textContent = "Apply Template";
+          btn.addEventListener("click", () => {
+            window.RawSeedTemplates.apply(chosenId);
+            aiResponseText.textContent = `Applied ${tpl.name} (${tpl.badge}).`;
+            aiResponsePills.innerHTML = "";
+          });
+          aiResponsePills.appendChild(btn);
+          aiResponseBar.hidden = false;
+        }
+      }
     } catch (err) {
       showError(err instanceof Error ? err.message : "Could not load image.");
     } finally {
@@ -2239,7 +2323,11 @@
       imageStage.hidden = false;
       editorTray.hidden = false;
       editsBtn.disabled = false;
+      if (splitBtn) splitBtn.disabled = false;
       exportBtn.disabled = false;
+      syncSplitUI();
+      resetHistory();
+      if (window.RawSeedHistogram?.enableForImage) window.RawSeedHistogram.enableForImage();
 
       ensureMaskCanvasSize();
       clearMaskCanvas();
@@ -2248,7 +2336,6 @@
       selectCategory("light", TOOLS.exposure ? "exposure" : (CATEGORIES.light && CATEGORIES.light[0]));
       updateIndicators();
       syncStageSize();
-      fetchMeterAdvice(payload.image_id);
   }
 
   function closeRawParamsModal() {
@@ -2311,32 +2398,77 @@
     exportBackdrop.hidden = false;
   }
 
-  async function runExport(format) {
+  async function runExport(format, preset = "full") {
     if (!imageMeta || isExporting) return;
     isExporting = true;
     exportError.hidden = true;
     exportStatus.hidden = false;
+    const labelMap = {
+      ig_portrait: "Exporting Instagram 4:5 (1080×1350)…",
+      story_9x16: "Exporting Story / Reel 9:16 (1080×1920)…",
+      web_2mb: "Optimizing JPEG under 2 MB for web…",
+      print_300dpi: "Rendering 300 DPI 16-bit TIFF print master…",
+    };
     exportStatusText.textContent =
-      format === "tiff"
+      labelMap[preset] ||
+      (format === "tiff"
         ? "Applying stack & masks to 16-bit RAW & encoding TIFF…"
-        : "Applying stack & masks to full-resolution RAW & encoding JPEG 95%…";
+        : "Applying stack & masks to full-resolution RAW & encoding JPEG 95%…");
     exportJpegBtn.disabled = true;
     exportTiffBtn.disabled = true;
+    document.querySelectorAll(".export-preset-btn").forEach((b) => { b.disabled = true; });
+
+    const queuePill = document.getElementById("queue-status-pill");
+    let queuePollTimer = null;
+    const setQueuePill = (show) => {
+      if (queuePill) queuePill.hidden = !show;
+    };
+    const sid = window.RawSeedVault?.getSessionId ? window.RawSeedVault.getSessionId() : "default";
 
     try {
-      const resp = await fetch("/api/export", {
+      // Soft pre-flight queue check so users see live semaphore contention immediately.
+      const qCheck = await fetch("/api/queue-status").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+      if (qCheck && qCheck.busy) setQueuePill(true);
+      queuePollTimer = setInterval(async () => {
+        const st = await fetch("/api/queue-status").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (st && (st.waiting > 0 || st.busy)) setQueuePill(true);
+      }, 900);
+
+      const postExport = (imgId) => fetch("/api/export", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "X-Session-ID": sid },
         body: JSON.stringify({
-          image_id: imageMeta.image_id,
+          image_id: imgId,
           edits: getSerializedEdits({ includeCrop: true }),
           mask_layers: getSerializedMaskLayers(),
           heal_layers: getSerializedHealLayers(),
           double_exposure_layers: getSerializedDoubleLayers(),
           extra_layers: extraBuilder(),
           format,
+          preset,
         }),
       });
+
+      let resp = await postExport(imageMeta.image_id);
+      // Seamless OPFS session re-hydration if idle /tmp buffer was evicted.
+      if (resp.status === 404 && window.RawSeedVault?.loadWorkingRaw) {
+        const cachedFile = await window.RawSeedVault.loadWorkingRaw();
+        if (cachedFile) {
+          exportStatusText.textContent = "Re-hydrating RAW session from browser OPFS…";
+          const fd = new FormData();
+          fd.append("file", cachedFile);
+          const up = await fetch("/api/upload", {
+            method: "POST",
+            headers: { "X-Session-ID": sid },
+            body: fd,
+          });
+          if (up.ok) {
+            const upMeta = await up.json();
+            imageMeta.image_id = upMeta.image_id;
+            resp = await postExport(imageMeta.image_id);
+          }
+        }
+      }
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({}));
@@ -2363,10 +2495,13 @@
       exportError.textContent = err instanceof Error ? err.message : "Export failed.";
       exportError.hidden = false;
     } finally {
+      if (queuePollTimer) clearInterval(queuePollTimer);
+      setQueuePill(false);
       isExporting = false;
       exportStatus.hidden = true;
       exportJpegBtn.disabled = false;
       exportTiffBtn.disabled = false;
+      document.querySelectorAll(".export-preset-btn").forEach((b) => { b.disabled = false; });
     }
   }
 
@@ -2383,7 +2518,7 @@
     try {
       const resp = await fetch("/api/suggest-options", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: window.RawSeedVault?.getAiHeaders ? window.RawSeedVault.getAiHeaders() : { "Content-Type": "application/json" },
         body: JSON.stringify({
           image_id: imageMeta.image_id,
           edits: getSerializedEdits({ includeCrop: true }),
@@ -2478,9 +2613,200 @@
     scheduleRender(true);
   }
 
+  // ---- Dynamic Gallery Ambient Backlight (16x16 offscreen canvas sampler) ----
+  const ambientCanvas = document.createElement("canvas");
+  ambientCanvas.width = 16;
+  ambientCanvas.height = 16;
+  const ambientCtx = ambientCanvas.getContext("2d", { willReadFrequently: true });
+
+  function updateAmbientBacklight(img) {
+    if (!viewer || !ambientCtx || !img || !img.naturalWidth) return;
+    try {
+      ambientCtx.clearRect(0, 0, 16, 16);
+      ambientCtx.drawImage(img, 0, 0, 16, 16);
+      const data = ambientCtx.getImageData(0, 0, 16, 16).data;
+      const buckets = new Map();
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+        const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        // Skip pure black/white clipping so ambient light reflects rich midtones.
+        if (luma < 20 || luma > 240) continue;
+        const key = `${Math.round(r / 32) * 32},${Math.round(g / 32) * 32},${Math.round(b / 32) * 32}`;
+        const prev = buckets.get(key) || { w: 0, r: 0, g: 0, b: 0 };
+        const wt = 1 + sat * 2.5;
+        prev.w += wt;
+        prev.r += r * wt;
+        prev.g += g * wt;
+        prev.b += b * wt;
+        buckets.set(key, prev);
+      }
+      const sorted = Array.from(buckets.values())
+        .map((o) => ({ w: o.w, r: Math.round(o.r / o.w), g: Math.round(o.g / o.w), b: Math.round(o.b / o.w) }))
+        .sort((a, b) => b.w - a.w);
+      const c1 = sorted[0] || { r: 224, g: 79, b: 51 };
+      let c2 = sorted[1] || c1;
+      for (let i = 1; i < sorted.length; i += 1) {
+        const d = Math.abs(sorted[i].r - c1.r) + Math.abs(sorted[i].g - c1.g) + Math.abs(sorted[i].b - c1.b);
+        if (d > 85) { c2 = sorted[i]; break; }
+      }
+      viewer.style.setProperty("--ambient-1", `rgb(${c1.r}, ${c1.g}, ${c1.b})`);
+      viewer.style.setProperty("--ambient-2", `rgb(${c2.r}, ${c2.g}, ${c2.b})`);
+    } catch (_) {}
+  }
+
+  // ---- Self-Contained Procedural Sample Frames (1-click / ?sample=1|2|3) ----
+  async function loadSampleFrame(sampleId) {
+    const id = String(sampleId || "1");
+    const cv = document.createElement("canvas");
+    cv.width = 1600;
+    cv.height = 1000;
+    const ctx = cv.getContext("2d");
+    let filename = "sample_alpine.jpg";
+
+    if (id === "2") {
+      filename = "sample_golden_hour.jpg";
+      const bg = ctx.createLinearGradient(0, 0, 0, 1000);
+      bg.addColorStop(0, "#24191a");
+      bg.addColorStop(0.55, "#7d4531");
+      bg.addColorStop(1, "#1a1314");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1600, 1000);
+      const orbs = [[320, 260, 190, "rgba(255,196,128,0.42)"], [1220, 310, 230, "rgba(224,79,51,0.36)"], [980, 620, 140, "rgba(255,214,158,0.28)"], [540, 740, 120, "rgba(255,152,96,0.24)"]];
+      orbs.forEach(([x, y, r, col]) => {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, col);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.fillStyle = "#161112";
+      ctx.beginPath();
+      ctx.arc(800, 420, 130, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(520, 1000);
+      ctx.bezierCurveTo(540, 680, 1060, 680, 1080, 1000);
+      ctx.fill();
+    } else if (id === "3") {
+      filename = "sample_nocturne_street.jpg";
+      const bg = ctx.createLinearGradient(0, 0, 0, 1000);
+      bg.addColorStop(0, "#0b1120");
+      bg.addColorStop(0.6, "#162238");
+      bg.addColorStop(1, "#090c14");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1600, 1000);
+      [[100, 180, 240, 820], [420, 90, 280, 910], [820, 140, 260, 860], [1220, 220, 300, 780]].forEach(([x, y, w, h], i) => {
+        ctx.fillStyle = i % 2 === 0 ? "#121a2d" : "#0f1626";
+        ctx.fillRect(x, y, w, h);
+      });
+      const lamps = [[390, 460, "#e04f33"], [1100, 420, "#38bdf8"], [740, 490, "#f59e0b"]];
+      lamps.forEach(([x, y, col]) => {
+        const g = ctx.createRadialGradient(x, y, 4, x, y, 210);
+        g.addColorStop(0, "#ffffff");
+        g.addColorStop(0.18, col);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, 210, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.25;
+        ctx.fillRect(x - 24, 660, 48, 340);
+        ctx.globalAlpha = 1;
+      });
+    } else {
+      const sky = ctx.createLinearGradient(0, 0, 0, 680);
+      sky.addColorStop(0, "#142138");
+      sky.addColorStop(0.55, "#42506d");
+      sky.addColorStop(0.85, "#c9744d");
+      sky.addColorStop(1, "#f2b87e");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, 1600, 680);
+      const sun = ctx.createRadialGradient(1020, 330, 12, 1020, 330, 340);
+      sun.addColorStop(0, "rgba(255,244,218,0.96)");
+      sun.addColorStop(0.35, "rgba(245,162,100,0.52)");
+      sun.addColorStop(1, "rgba(224,79,51,0)");
+      ctx.fillStyle = sun;
+      ctx.fillRect(0, 0, 1600, 680);
+      ctx.fillStyle = "#222a3a";
+      ctx.beginPath();
+      ctx.moveTo(0, 680); ctx.lineTo(240, 430); ctx.lineTo(490, 560); ctx.lineTo(820, 310); ctx.lineTo(1160, 540); ctx.lineTo(1430, 390); ctx.lineTo(1600, 500); ctx.lineTo(1600, 680);
+      ctx.fill();
+      ctx.fillStyle = "#161d29";
+      ctx.beginPath();
+      ctx.moveTo(80, 680); ctx.lineTo(450, 260); ctx.lineTo(820, 680);
+      ctx.fill();
+      ctx.fillStyle = "#d99d79";
+      ctx.beginPath();
+      ctx.moveTo(450, 260); ctx.lineTo(540, 410); ctx.lineTo(660, 520); ctx.lineTo(820, 680); ctx.lineTo(450, 680);
+      ctx.fill();
+      const lake = ctx.createLinearGradient(0, 680, 0, 1000);
+      lake.addColorStop(0, "#4c566e");
+      lake.addColorStop(1, "#111620");
+      ctx.fillStyle = lake;
+      ctx.fillRect(0, 680, 1600, 320);
+      ctx.fillStyle = "rgba(250,192,138,0.28)";
+      ctx.fillRect(940, 710, 160, 10);
+      ctx.fillRect(900, 748, 240, 8);
+      ctx.fillRect(960, 786, 120, 6);
+    }
+
+    const blob = await new Promise((resolve) => cv.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) return;
+    await handleFile(new File([blob], filename, { type: "image/jpeg" }));
+    if (window.RawSeedTemplates && imageMeta) {
+      const tpl = window.RawSeedTemplates.list().find((t) => t.id === id);
+      if (tpl) {
+        aiResponseText.textContent = `Loaded ${tpl.name} (${tpl.badge}) — `;
+        aiResponsePills.innerHTML = "";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-btn primary";
+        btn.textContent = "Apply Matching Template";
+        btn.addEventListener("click", () => {
+          window.RawSeedTemplates.apply(id);
+          aiResponseText.textContent = `Applied ${tpl.name} recipe (${tpl.badge}).`;
+          aiResponsePills.innerHTML = "";
+        });
+        aiResponsePills.appendChild(btn);
+        aiResponseBar.hidden = false;
+      }
+    }
+  }
+
   // ---- Wire Events ----
   uploadBtn.addEventListener("click", openPicker);
-  emptyState.addEventListener("click", openPicker);
+  const emptyDropBtn = document.getElementById("empty-drop-btn");
+  if (emptyDropBtn) emptyDropBtn.addEventListener("click", openPicker);
+  else emptyState.addEventListener("click", openPicker);
+  document.querySelectorAll(".film-card[data-sample]").forEach((card) => {
+    card.addEventListener("click", (e) => {
+      e.stopPropagation();
+      loadSampleFrame(card.dataset.sample);
+    });
+  });
+  previewImg.addEventListener("load", () => updateAmbientBacklight(previewImg));
+  let pendingTemplateId = null;
+  const _sampleParam = new URLSearchParams(window.location.search).get("sample");
+  if (_sampleParam && ["1", "2", "3"].includes(_sampleParam)) {
+    pendingTemplateId = _sampleParam;
+    // Do NOT auto-load a synthetic sample image over the empty viewfinder;
+    // keep the editor clean and auto-offer the chosen Signature Template after upload.
+    const checkTpl = () => {
+      const tpl = window.RawSeedTemplates?.list?.().find((t) => t.id === pendingTemplateId);
+      if (!tpl) return;
+      const sub = document.querySelector(".viewfinder-stage .empty-sub");
+      if (sub) sub.textContent = `Template ready: ${tpl.name} (${tpl.badge}) — upload your photo to apply it`;
+    };
+    setTimeout(checkTpl, 60);
+  }
   errorDismiss.addEventListener("click", clearError);
   aiResponseDismiss.addEventListener("click", hideAiResponse);
   aiChatForm.addEventListener("submit", submitAiPrompt);
@@ -2511,7 +2837,6 @@
       sliderDoneBtn.hidden = false;
     }
     updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
-    syncMeterAdvisorUI(activeTool, val);
     commitScalarEdit(activeTool, val, false);
   });
   activeSlider.addEventListener("change", () => {
@@ -2544,20 +2869,8 @@
     sliderPendingDone = false;
     if (sliderDoneBtn) sliderDoneBtn.hidden = true;
     updatePrecisionSliderUI(activeSlider, sliderFill, sliderBubble, formatted, { centerTickEl: sliderCenterTick });
-    syncMeterAdvisorUI(activeTool, 0);
     commitScalarEdit(activeTool, 0, true);
   });
-
-  if (sliderSuggestSpot) {
-    sliderSuggestSpot.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      applyMeterSuggestion();
-    });
-  }
-  if (mentorApplyBtn) {
-    mentorApplyBtn.addEventListener("click", applyMeterSuggestion);
-  }
 
   // Straighten precision slider
   bindPrecisionDrag(straightenSliderWrap, straightenSlider);
@@ -2848,6 +3161,70 @@
     tab.addEventListener("click", () => selectCategory(tab.dataset.cat));
   });
 
+  // Live Split Before/After Slider controls (button, drag, keyboard "\")
+  if (splitBtn) {
+    splitBtn.addEventListener("click", () => {
+      if (!imageMeta) return;
+      isSplitMode = !isSplitMode;
+      syncSplitUI();
+    });
+  }
+  if (splitHandle && splitDivider) {
+    let splitDragging = false;
+    const updateFromClientX = (clientX) => {
+      const rect = imageStage.getBoundingClientRect();
+      if (!rect.width) return;
+      splitPct = Math.max(2, Math.min(98, ((clientX - rect.left) / rect.width) * 100));
+      syncSplitUI();
+    };
+    const startSplit = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      splitDragging = true;
+      splitHandle.setPointerCapture(e.pointerId);
+      updateFromClientX(e.clientX);
+    };
+    splitHandle.addEventListener("pointerdown", startSplit);
+    splitHandle.addEventListener("pointermove", (e) => {
+      if (!splitDragging) return;
+      e.preventDefault();
+      updateFromClientX(e.clientX);
+    });
+    const endSplit = () => { splitDragging = false; };
+    splitHandle.addEventListener("pointerup", endSplit);
+    splitHandle.addEventListener("pointercancel", endSplit);
+    splitHandle.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") { splitPct = Math.max(2, splitPct - 3); syncSplitUI(); }
+      if (e.key === "ArrowRight") { splitPct = Math.min(98, splitPct + 3); syncSplitUI(); }
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "\\" || !imageMeta) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") return;
+    e.preventDefault();
+    isSplitMode = !isSplitMode;
+    syncSplitUI();
+  });
+
+  if (undoBtn) undoBtn.addEventListener("click", undoEdit);
+  if (redoBtn) redoBtn.addEventListener("click", redoEdit);
+  document.addEventListener("keydown", (e) => {
+    if (!imageMeta) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const k = e.key.toLowerCase();
+    if (k === "z" && !e.shiftKey) {
+      e.preventDefault();
+      undoEdit();
+    } else if ((k === "z" && e.shiftKey) || k === "y") {
+      e.preventDefault();
+      redoEdit();
+    }
+  });
+
   // View Edits drawer
   editsBtn.addEventListener("click", () => {
     renderEditsList();
@@ -2886,8 +3263,15 @@
   exportBackdrop.addEventListener("click", (e) => {
     if (e.target === exportBackdrop) exportBackdrop.hidden = true;
   });
-  exportJpegBtn.addEventListener("click", () => runExport("jpeg"));
-  exportTiffBtn.addEventListener("click", () => runExport("tiff"));
+  exportJpegBtn.addEventListener("click", () => runExport("jpeg", "full"));
+  exportTiffBtn.addEventListener("click", () => runExport("tiff", "full"));
+  document.querySelectorAll(".export-preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.preset || "full";
+      const fmt = preset === "print_300dpi" ? "tiff" : "jpeg";
+      runExport(fmt, preset);
+    });
+  });
 
   const scheduleStageSync = () => {
     requestAnimationFrame(() => {
@@ -2913,10 +3297,78 @@
     });
   }
 
+  // Wire AgX roll-off hook into pro_tools extraBuilder without losing proState extras
+  function _mergeAgx(baseFn) {
+    return () => {
+      const out = baseFn ? baseFn() : {};
+      const agx = window.RawSeedAgx?.getValue ? window.RawSeedAgx.getValue() : 0;
+      if (agx >= 0.5) out.agx_rolloff = agx;
+      return out;
+    };
+  }
+
+  // ---- Parametric Luminosity Mask Controls ----
+  const lumaMinSl = document.getElementById("luma-min-slider");
+  const lumaMaxSl = document.getElementById("luma-max-slider");
+  const lumaMinVal = document.getElementById("luma-min-value");
+  const lumaMaxVal = document.getElementById("luma-max-value");
+  const lumaPresetBtns = Array.from(document.querySelectorAll(".luma-preset-btn"));
+
+  function applyLumaToActiveLayer(lo, hi, fth = 0.15, render = true) {
+    const clampedLo = Math.max(0, Math.min(1, lo));
+    const clampedHi = Math.max(clampedLo, Math.min(1, hi));
+    if (lumaMinSl) lumaMinSl.value = String(Math.round(clampedLo * 100));
+    if (lumaMaxSl) lumaMaxSl.value = String(Math.round(clampedHi * 100));
+    if (lumaMinVal) lumaMinVal.textContent = `${Math.round(clampedLo * 100)}%`;
+    if (lumaMaxVal) lumaMaxVal.textContent = `${Math.round(clampedHi * 100)}%`;
+    lumaPresetBtns.forEach((b) => {
+      const bLo = parseFloat(b.dataset.lmin || "0");
+      const bHi = parseFloat(b.dataset.lmax || "1");
+      b.classList.toggle("active", Math.abs(bLo - clampedLo) < 0.02 && Math.abs(bHi - clampedHi) < 0.02);
+    });
+    const layer = findMaskLayer(activeMaskLayerId);
+    if (layer) {
+      layer.lumaMin = clampedLo;
+      layer.lumaMax = clampedHi;
+      layer.lumaFeather = fth;
+      if (render) {
+        updateIndicators();
+        scheduleRender(true);
+      }
+    }
+  }
+
+  lumaPresetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyLumaToActiveLayer(
+        parseFloat(btn.dataset.lmin || "0"),
+        parseFloat(btn.dataset.lmax || "1"),
+        parseFloat(btn.dataset.lf || "0.15"),
+        true
+      );
+    });
+  });
+  if (lumaMinSl) {
+    lumaMinSl.addEventListener("input", () => {
+      const lo = parseFloat(lumaMinSl.value) / 100;
+      const hi = Math.max(lo, parseFloat(lumaMaxSl?.value || "100") / 100);
+      applyLumaToActiveLayer(lo, hi, 0.15, false);
+    });
+    lumaMinSl.addEventListener("change", () => scheduleRender(true));
+  }
+  if (lumaMaxSl) {
+    lumaMaxSl.addEventListener("input", () => {
+      const hi = parseFloat(lumaMaxSl.value) / 100;
+      const lo = Math.min(hi, parseFloat(lumaMinSl?.value || "0") / 100);
+      applyLumaToActiveLayer(lo, hi, 0.15, false);
+    });
+    lumaMaxSl.addEventListener("change", () => scheduleRender(true));
+  }
+
   // Expose minimal clean bridge for Layer 8 pro_tools.js module.
   window.RawSeedBridge = {
     proState,
-    setExtraBuilder: (fn) => { extraBuilder = fn; },
+    setExtraBuilder: (fn) => { extraBuilder = _mergeAgx(fn); },
     selectCategory: (cat, tool) => selectCategory(cat, tool),
     scheduleRender: (imm) => scheduleRender(imm),
     updateIndicators: () => updateIndicators(),
@@ -2926,6 +3378,156 @@
     getImageStage: () => imageStage,
     getActiveCategory: () => activeCategory,
     getTools: () => TOOLS,
+  };
+
+  // Expose capture/apply bridge for Custom Saved Presets (Step 5).
+  window.RawSeedPresetBridge = {
+    capture: () => {
+      if (!imageMeta) return null;
+      const portableEdits = editStack.filter((s) => s.type !== "mask" && s.type !== "heal" && s.type !== "double_exposure");
+      const styleSnap = window.RawSeedStyle?.getSnapshot ? window.RawSeedStyle.getSnapshot() : null;
+      const lutSnap = window.RawSeedLuts?.getSnapshot ? window.RawSeedLuts.getSnapshot() : null;
+      return { editStack: JSON.parse(JSON.stringify(portableEdits)), proState: JSON.parse(JSON.stringify(proState)), styleSnap, lutSnap };
+    },
+    apply: (snap) => {
+      if (!snap || !imageMeta) return;
+      applyHistorySnapshot(JSON.stringify(snap));
+      recordHistoryPoint();
+    },
+  };
+
+  // ---- Portable .rawseed Sidecar Recipes & Copy / Paste Edits ----
+  const COPIED_RECIPE_KEY = "rawseed_copied_recipe_v1";
+  const copyEditsBtn = document.getElementById("copy-edits-btn");
+  const pasteEditsBtn = document.getElementById("paste-edits-btn");
+  const sidecarSaveBtn = document.getElementById("sidecar-save-btn");
+  const sidecarLoadBtn = document.getElementById("sidecar-load-btn");
+  const sidecarFileIn = document.getElementById("sidecar-file-input");
+
+  function notifyRecipeToast(msg) {
+    if (!aiResponseBar || !aiResponseText) return;
+    aiResponseText.textContent = msg;
+    if (aiResponsePills) aiResponsePills.innerHTML = "";
+    aiResponseBar.hidden = false;
+  }
+
+  function syncPasteButton() {
+    if (!pasteEditsBtn) return;
+    try {
+      pasteEditsBtn.disabled = !imageMeta || !localStorage.getItem(COPIED_RECIPE_KEY);
+    } catch (_) {
+      pasteEditsBtn.disabled = true;
+    }
+  }
+
+  if (copyEditsBtn) {
+    copyEditsBtn.addEventListener("click", () => {
+      const snap = window.RawSeedPresetBridge?.capture?.();
+      if (!snap) return;
+      try {
+        localStorage.setItem(COPIED_RECIPE_KEY, JSON.stringify(snap));
+        syncPasteButton();
+        notifyRecipeToast("Copied current edits — open another photo and click Paste Edits.");
+      } catch (_) {}
+    });
+  }
+
+  if (pasteEditsBtn) {
+    pasteEditsBtn.addEventListener("click", () => {
+      try {
+        const raw = localStorage.getItem(COPIED_RECIPE_KEY);
+        if (!raw || !imageMeta) return;
+        window.RawSeedPresetBridge?.apply?.(JSON.parse(raw));
+        notifyRecipeToast("Pasted copied edits onto this photo.");
+      } catch (_) {
+        notifyRecipeToast("Could not paste edits — copied recipe was invalid.");
+      }
+    });
+  }
+
+  if (sidecarSaveBtn) {
+    sidecarSaveBtn.addEventListener("click", () => {
+      const snap = window.RawSeedPresetBridge?.capture?.();
+      if (!snap || !imageMeta) return;
+      const sidecar = {
+        app: "RawSeed",
+        version: 1,
+        filename: imageMeta.filename || "photo",
+        saved_at: new Date().toISOString(),
+        recipe: snap,
+      };
+      const blob = new Blob([JSON.stringify(sidecar, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const stem = (imageMeta.filename || "rawseed").replace(/\.[^.]+$/, "");
+      a.href = url;
+      a.download = `${stem}.rawseed`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      notifyRecipeToast(`Saved portable sidecar ${stem}.rawseed.`);
+    });
+  }
+
+  if (sidecarLoadBtn && sidecarFileIn) {
+    sidecarLoadBtn.addEventListener("click", () => {
+      sidecarFileIn.value = "";
+      sidecarFileIn.click();
+    });
+    sidecarFileIn.addEventListener("change", async () => {
+      const f = sidecarFileIn.files && sidecarFileIn.files[0];
+      if (!f || !imageMeta) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        const recipe = parsed?.recipe || parsed;
+        if (!recipe || !Array.isArray(recipe.editStack)) {
+          throw new Error("Invalid .rawseed sidecar format.");
+        }
+        window.RawSeedPresetBridge?.apply?.(recipe);
+        notifyRecipeToast(`Loaded sidecar ${f.name}.`);
+      } catch (err) {
+        showError(err instanceof Error ? err.message : "Could not load .rawseed sidecar.");
+      }
+    });
+  }
+
+  if (editsBtn) {
+    editsBtn.addEventListener("click", syncPasteButton);
+  }
+
+  // ---- Adaptive Full-Size Photo Toggle (F shortcut / FULL HUD pill) ----
+  const appShellEl = document.querySelector(".app-shell");
+  const fullPhotoBtn = document.getElementById("fullscreen-photo-btn");
+
+  function toggleFullPhoto() {
+    if (!appShellEl || !imageMeta) return;
+    const on = appShellEl.classList.toggle("is-fullscreen");
+    if (fullPhotoBtn) {
+      fullPhotoBtn.classList.toggle("active", on);
+      fullPhotoBtn.setAttribute("aria-pressed", String(on));
+      fullPhotoBtn.textContent = on ? "TOOLS" : "FULL";
+    }
+    requestAnimationFrame(() => syncStageSize());
+    setTimeout(() => syncStageSize(), 260);
+  }
+
+  if (fullPhotoBtn) fullPhotoBtn.addEventListener("click", toggleFullPhoto);
+  document.addEventListener("keydown", (e) => {
+    if (!imageMeta || e.ctrlKey || e.metaKey || e.altKey) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      toggleFullPhoto();
+    }
+  });
+
+  window.RawSeedBatchBridge = {
+    getCurrentRecipe: () => ({
+      edits: getSerializedEdits({ includeCrop: true }),
+      extra: extraBuilder(),
+    }),
   };
 
   let dragDepth = 0;

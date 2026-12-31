@@ -17,6 +17,7 @@ from backend.tools import (
     TOOL_REGISTRY,
 )
 from backend.tools.base import linear_to_srgb
+from backend.tools.anamorphic_flare import apply_anamorphic_flare
 from backend.tools.bloom import apply_bloom
 from backend.tools.bokeh import apply_bokeh
 from backend.tools.bw_darkroom import apply_bw_darkroom
@@ -34,14 +35,18 @@ from backend.tools.halation import apply_halation
 from backend.tools.hdr_scape import apply_hdr_scape
 from backend.tools.heal import inpaint_strokes
 from backend.tools.hsl import apply_hsl
+from backend.tools.lut3d import apply_lut3d
 from backend.tools.motion_blur import apply_motion_blur
 from backend.tools.noir import apply_noir
+from backend.tools.palette_frame import apply_palette_frame
 from backend.tools.perspective import apply_perspective
 from backend.tools.retrolux import apply_retrolux
 from backend.tools.selective import apply_selective_pins
 from backend.tools.signature import apply_signature
+from backend.tools.starburst import apply_starburst
 from backend.tools.straighten import inscribed_crop_size
 from backend.tools.text_overlay import apply_text_overlays
+from backend.tools.tilt_shift import apply_tilt_shift
 from backend.tools.tonal_mid import apply_tonal_contrast_combined
 from backend.tools.vintage import apply_vintage
 
@@ -56,7 +61,8 @@ _COMPLEX_KEYS = frozenset(
     {
         "curves", "hsl", "color_grade", "selective", "perspective", "frames", "heal", "double_exposure",
         "bloom", "bokeh", "halation", "chromatic_aberration", "glamour_glow", "motion_blur",
-        "bw_darkroom", "drama", "hdr_scape", "vintage", "retrolux", "noir", "grunge", "text_overlay", "signature",
+        "bw_darkroom", "drama", "hdr_scape", "vintage", "retrolux", "noir", "grunge", "text_overlay", "signature", "lut3d", "starburst",
+        "anamorphic_flare", "tilt_shift", "palette_frame",
     }
 )
 
@@ -157,6 +163,8 @@ def apply_edit_stack(
     linear_rgb: np.ndarray,
     edits: Iterable[dict[str, Any]],
     heal_layers: Iterable[dict[str, Any]] = (),
+    *,
+    owns_input: bool = False,
 ) -> np.ndarray:
     """Apply enabled tool plugins in deterministic registry order (+ heal strokes)."""
     params = _normalize_active_params(edits)
@@ -174,7 +182,8 @@ def apply_edit_stack(
     if not active_tools and not enabled_heals:
         return out
 
-    out = out.copy()
+    if not owns_input:
+        out = out.copy()
     heal_order = TOOL_REGISTRY["heal"].order if "heal" in TOOL_REGISTRY else 38
     pre_heal = [(t, v) for t, v in active_tools if t.order < heal_order]
     post_heal = [(t, v) for t, v in active_tools if t.order >= heal_order]
@@ -235,13 +244,78 @@ def prepare_mask_alpha(
     return np.clip(alpha, 0.0, 1.0)
 
 
+def apply_agx_highlight_rolloff(rgb: np.ndarray, strength: float = 0.0) -> np.ndarray:
+    """AgX-inspired filmic highlight compression + progressive desaturation toward white.
+
+    Operates purely in linear RGB space prior to sRGB gamma encoding so bright skies
+    and specular highlights compress smoothly without harsh hue shifts.
+    """
+    k = max(0.0, min(100.0, float(strength))) / 100.0
+    if k < 1e-3:
+        return rgb
+
+    arr = np.maximum(np.asarray(rgb, dtype=np.float32), 0.0)
+    # Luminance-preserving soft knee starting at 0.50 linear (~73% sRGB).
+    knee = 0.50
+    luma = (0.2126 * arr[:, :, 0] + 0.7152 * arr[:, :, 1] + 0.0722 * arr[:, :, 2])
+    excess = np.maximum(luma - knee, 0.0)
+    # Smooth hyperbolic roll-off compresses highlights monotonically toward 1.0.
+    comp_gain = 1.0 + k * 2.2
+    compressed = knee + (excess / (1.0 + comp_gain * excess))
+    scale = np.where(luma > knee, compressed / np.maximum(luma, 1e-6), 1.0)[:, :, None]
+    rolled = arr * scale
+
+    # Inset-like highlight desaturation fades extreme bright hues cleanly to white.
+    peak = np.maximum(np.maximum(arr[:, :, 0], arr[:, :, 1]), arr[:, :, 2])
+    t = np.clip((peak - 0.55) / 0.90, 0.0, 1.0)
+    desat = (t * t * (3.0 - 2.0 * t) * (0.72 * k))[:, :, None]
+    rolled_luma = (0.2126 * rolled[:, :, 0] + 0.7152 * rolled[:, :, 1] + 0.0722 * rolled[:, :, 2])[:, :, None]
+    white_target = np.maximum(rolled_luma, np.minimum(compressed[:, :, None], 1.0))
+    out = rolled * (1.0 - desat) + white_target * desat
+    return np.ascontiguousarray(np.clip(out, 0.0, 1.0), dtype=np.float32)
+
+
+def _compute_luma_range_mask(
+    base_rgb: np.ndarray,
+    luma_min: float = 0.0,
+    luma_max: float = 1.0,
+    luma_feather: float = 0.15,
+) -> np.ndarray | None:
+    """Compute smooth 16-bit-precision linear luminosity targeting mask in [0, 1]."""
+    lo = max(0.0, min(1.0, float(luma_min)))
+    hi = max(lo, min(1.0, float(luma_max)))
+    if lo <= 1e-4 and hi >= 0.9999:
+        return None
+    f = max(0.02, min(0.5, float(luma_feather)))
+    # Convert linear brightness to perceptual [0, 1] scale so slider feels intuitive.
+    lin_luma = 0.2126 * base_rgb[:, :, 0] + 0.7152 * base_rgb[:, :, 1] + 0.0722 * base_rgb[:, :, 2]
+    luma = np.power(np.clip(lin_luma, 0.0, 1.0), np.float32(1.0 / 2.2))
+
+    if lo > 1e-4:
+        t_lo = np.clip((luma - (lo - f)) / f, 0.0, 1.0)
+        m_lo = t_lo * t_lo * (3.0 - 2.0 * t_lo)
+    else:
+        m_lo = np.ones_like(luma)
+
+    if hi < 0.9999:
+        t_hi = np.clip(((hi + f) - luma) / f, 0.0, 1.0)
+        m_hi = t_hi * t_hi * (3.0 - 2.0 * t_hi)
+    else:
+        m_hi = np.ones_like(luma)
+
+    return np.clip(m_lo * m_hi, 0.0, 1.0).astype(np.float32)
+
+
 def apply_masked_layer(
     base_rgb: np.ndarray,
     mask_u8: np.ndarray,
     edits: Iterable[dict[str, Any]],
     feather: float = 0.0,
+    luma_min: float = 0.0,
+    luma_max: float = 1.0,
+    luma_feather: float = 0.15,
 ) -> np.ndarray:
-    """Apply maskable tool plugins inside a feathered mask using OpenCV alpha blending."""
+    """Apply maskable tool plugins inside a feathered spatial + luminosity mask in-place."""
     local_edits = [
         step
         for step in edits
@@ -252,13 +326,19 @@ def apply_masked_layer(
 
     height, width = base_rgb.shape[:2]
     alpha = prepare_mask_alpha(mask_u8, width, height, feather=feather)
+    luma_m = _compute_luma_range_mask(base_rgb, luma_min, luma_max, luma_feather)
+    if luma_m is not None:
+        alpha = alpha * luma_m
     if float(alpha.max()) < 1e-4:
         return base_rgb
 
     edited_rgb = apply_edit_stack(base_rgb, local_edits)
+    # In-place alpha blend: base + alpha * (edited - base) avoids 2 full-res temporaries.
     alpha_3 = alpha[:, :, None]
-    blended = base_rgb * (1.0 - alpha_3) + edited_rgb * alpha_3
-    return np.ascontiguousarray(blended, dtype=np.float32)
+    np.subtract(edited_rgb, base_rgb, out=edited_rgb)
+    np.multiply(edited_rgb, alpha_3, out=edited_rgb)
+    np.add(edited_rgb, base_rgb, out=edited_rgb)
+    return np.ascontiguousarray(edited_rgb, dtype=np.float32)
 
 
 def apply_full_pipeline(
@@ -269,6 +349,8 @@ def apply_full_pipeline(
     double_exposure_layers: Iterable[tuple[np.ndarray, dict[str, Any]]] = (),
     extra_layers: dict[str, Any] | None = None,
     exif_caption: str = "",
+    *,
+    owns_input: bool = False,
 ) -> np.ndarray:
     """Run global + perspective + heal, curves/hsl/grade/selective, masks, double exp, film, frames."""
     edits_list = list(global_edits)
@@ -290,13 +372,25 @@ def apply_full_pipeline(
             and lo <= TOOL_REGISTRY[s["type"]].order < hi
         ]
 
+    # Ensure uint16 resting sensor buffers are upcast to float32 [0, 1] before curves/gamma
+    # to eliminate 8-bit/16-bit integer quantization banding during heavy tone recovery.
+    if linear_rgb.dtype == np.uint16:
+        work_rgb = linear_rgb.astype(np.float32)
+        np.multiply(work_rgb, np.float32(1.0 / 65535.0), out=work_rgb)
+        owns_input = True
+    elif linear_rgb.dtype != np.float32:
+        work_rgb = linear_rgb.astype(np.float32)
+        owns_input = True
+    else:
+        work_rgb = linear_rgb
+
     # Stage 1: WB, exposure, rotate, flip, straighten
-    out = apply_edit_stack(linear_rgb, _split(-1000.0, 32.0))
+    out = apply_edit_stack(work_rgb, _split(-1000.0, 32.0), owns_input=owns_input)
     # Stage 2: Perspective homography keystone correction
     if perspective_cfg:
         out = apply_perspective(out, perspective_cfg)
     # Stage 3: Crop + Heal strokes + pre-curve tone/dehaze/denoise/clarity/structure/sharpness
-    out = apply_edit_stack(out, _split(32.0, 59.0), heal_layers=heal_layers)
+    out = apply_edit_stack(out, _split(32.0, 59.0), heal_layers=heal_layers, owns_input=True)
     # Stage 4: Curves (monotone cubic 4096 LUT)
     if curves_cfg:
         out = apply_curves(out, curves_cfg)
@@ -311,9 +405,22 @@ def apply_full_pipeline(
     # Stage 7: Selective Tap-Point (CIE Lab + radial U-Point pins)
     if selective_pins:
         out = apply_selective_pins(out, selective_pins)
-    # Stage 8: Brush Masks (OpenCV feathered alpha blend)
-    for mask_u8, layer_edits, feather in mask_layers:
-        out = apply_masked_layer(out, mask_u8, layer_edits, feather=feather)
+    # Stage 8: Brush Masks (OpenCV feathered spatial + linear luminosity range)
+    for mask_item in mask_layers:
+        if len(mask_item) >= 6:
+            mask_u8, layer_edits, feather, l_min, l_max, l_fth = mask_item[:6]
+        else:
+            mask_u8, layer_edits, feather = mask_item[:3]
+            l_min, l_max, l_fth = 0.0, 1.0, 0.15
+        out = apply_masked_layer(
+            out,
+            mask_u8,
+            layer_edits,
+            feather=feather,
+            luma_min=l_min,
+            luma_max=l_max,
+            luma_feather=l_fth,
+        )
     # Stage 9: Double Exposure layers (unified under Film Preset, Vignette & Grain)
     for ov_lin, cfg in de_list:
         out = blend_overlay_image(
@@ -326,8 +433,10 @@ def apply_full_pipeline(
             offset_x=float(cfg.get("offset_x", 0.0)),
             offset_y=float(cfg.get("offset_y", 0.0)),
         )
-    # Stage 10a: Existing Film Preset & Vignette + Layer 9 Look & Tone plugins
+    # Stage 10a: Existing Film Preset & Vignette + 3D LUT + Layer 9 Look & Tone plugins
     out = apply_edit_stack(out, _split(67.0, 71.0))
+    if extra.get("lut3d"):
+        out = apply_lut3d(out, extra["lut3d"])
     if extra.get("drama"):
         out = apply_drama(out, extra["drama"])
     if extra.get("hdr_scape"):
@@ -343,6 +452,8 @@ def apply_full_pipeline(
     # Stage 10b: Optical & Lens Effects
     if extra.get("bokeh"):
         out = apply_bokeh(out, extra["bokeh"])
+    if extra.get("tilt_shift"):
+        out = apply_tilt_shift(out, extra["tilt_shift"])
     if extra.get("motion_blur"):
         out = apply_motion_blur(out, extra["motion_blur"])
     if extra.get("chromatic_aberration"):
@@ -351,6 +462,10 @@ def apply_full_pipeline(
         out = apply_bloom(out, extra["bloom"])
     if extra.get("halation"):
         out = apply_halation(out, extra["halation"])
+    if extra.get("starburst"):
+        out = apply_starburst(out, extra["starburst"])
+    if extra.get("anamorphic_flare"):
+        out = apply_anamorphic_flare(out, extra["anamorphic_flare"])
     if extra.get("glamour_glow"):
         out = apply_glamour_glow(out, extra["glamour_glow"])
     # Stage 10c: Organic Film Grain & Procedural Grunge Texture
@@ -363,9 +478,15 @@ def apply_full_pipeline(
     # Stage 10e: Signature (PNG Watermark RGBA alpha composite)
     if extra.get("signature"):
         out = apply_signature(out, extra["signature"])
-    # Stage 11: Gallery Frames + optional EXIF caption (always last)
+    # Stage 10f: AgX Filmic Highlight Roll-Off (linear compression before sRGB gamma)
+    agx_val = float(extra.get("agx_rolloff", 0.0) or 0.0)
+    if agx_val >= 0.5:
+        out = apply_agx_highlight_rolloff(out, strength=agx_val)
+    # Stage 11: Gallery Frames & Color Palette Extractor Frame + optional EXIF caption (always last)
     if frame_cfg:
         out = apply_frame(out, frame_cfg, exif_caption=exif_caption)
+    if extra.get("palette_frame"):
+        out = apply_palette_frame(out, extra["palette_frame"], exif_caption=exif_caption)
     return out
 
 
@@ -406,22 +527,46 @@ def encode_preview_jpeg(
 
 
 def encode_export_jpeg(
-    linear_rgb: np.ndarray, quality: int = _EXPORT_JPEG_QUALITY
+    linear_rgb: np.ndarray,
+    quality: int = _EXPORT_JPEG_QUALITY,
+    provenance: str = "",
 ) -> bytes:
-    """Encode linear float32 RGB to full-resolution 4:4:4 sRGB JPEG."""
+    """Encode linear float32 RGB to full-resolution 4:4:4 sRGB JPEG with EXIF provenance."""
     srgb = linear_to_srgb(np.clip(linear_rgb, 0.0, 1.0))
-    rgb8 = np.clip(np.rint(srgb * 255.0), 0, 255).astype(np.uint8)
+    np.multiply(srgb, 255.0, out=srgb)
+    np.rint(srgb, out=srgb)
+    np.clip(srgb, 0.0, 255.0, out=srgb)
+    rgb8 = srgb.astype(np.uint8)
+    del srgb
     buf = io.BytesIO()
-    Image.fromarray(rgb8, mode="RGB").save(
-        buf, format="JPEG", quality=quality, subsampling=0, optimize=True
-    )
+    pil_img = Image.fromarray(rgb8, mode="RGB")
+    save_kwargs: dict[str, Any] = {"format": "JPEG", "quality": quality, "subsampling": 0, "optimize": True}
+    if provenance:
+        exif = pil_img.getexif()
+        exif[270] = provenance  # ImageDescription
+        exif[305] = "RawSeed 16-Bit Pure-Math Engine"  # Software
+        save_kwargs["exif"] = exif.tobytes()
+    pil_img.save(buf, **save_kwargs)
+    del rgb8
     return buf.getvalue()
 
 
-def encode_export_tiff16(linear_rgb: np.ndarray) -> bytes:
-    """Encode linear float32 RGB to lossless zlib-compressed 16-bit RGB TIFF."""
+def encode_export_tiff16(
+    linear_rgb: np.ndarray,
+    provenance: str = "",
+) -> bytes:
+    """Encode linear float32 RGB to lossless 16-bit TIFF with provenance metadata."""
     srgb = linear_to_srgb(np.clip(linear_rgb, 0.0, 1.0))
-    rgb16 = np.clip(np.rint(srgb * 65535.0), 0, 65535).astype(np.uint16)
+    np.multiply(srgb, 65535.0, out=srgb)
+    np.rint(srgb, out=srgb)
+    np.clip(srgb, 0.0, 65535.0, out=srgb)
+    rgb16 = srgb.astype(np.uint16)
+    del srgb
     buf = io.BytesIO()
-    tifffile.imwrite(buf, rgb16, photometric="rgb", compression="zlib")
+    kwargs: dict[str, Any] = {"photometric": "rgb", "compression": "zlib"}
+    if provenance:
+        kwargs["description"] = provenance
+        kwargs["software"] = "RawSeed 16-Bit Pure-Math Engine"
+    tifffile.imwrite(buf, rgb16, **kwargs)
+    del rgb16
     return buf.getvalue()

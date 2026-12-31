@@ -1,0 +1,1390 @@
+/* ==========================================================================
+   RawSeed — Monochrome Japanese Manga & Pen-and-Ink UI Theme
+   Loaded AFTER styles.css. Zero JS/backend/state-binding changes.
+   ========================================================================== */
+
+html[data-theme="manga"] {
+  --theme-bg: #F7F6F2;
+  --theme-panel: #F7F6F2;
+  --theme-elevated: #EFECE5;
+  --theme-hover: #111111;
+  --theme-border: #111111;
+  --theme-border-strong: #111111;
+  --theme-text: #111111;
+  --theme-muted: #111111;
+  --theme-accent: #111111;
+  --theme-accent-hover: #111111;
+  --theme-accent-soft: #111111;
+  --theme-accent-border: #111111;
+  --theme-accent-text: #111111;
+  --theme-on-accent: #F7F6F2;
+  --theme-danger-bg: #111111;
+  --theme-danger-border: #111111;
+  --theme-danger-text: #F7F6F2;
+  --theme-radius-sm: 0px;
+  --theme-radius-md: 0px;
+  --theme-radius-lg: 0px;
+  --theme-shadow: 4px 4px 0px #111111;
+  --theme-shadow-sm: 2px 2px 0px #111111;
+  --paper: #F7F6F2;
+  --paper-alt: #EFECE5;
+  --ink: #111111;
+  --ink-mid: #3A3A3A;
+  --matte-neutral: #7A7A7A;
+  --matte-charcoal: #1C1C1C;
+  --gutter: 8px;
+  --ink-border: 2.5px solid #111111;
+  --ink-border-thin: 2px solid #111111;
+  --ink-shadow: 4px 4px 0px #111111;
+  --ink-shadow-sm: 2px 2px 0px #111111;
+  --font-display: "Archivo Black", "Space Grotesk", "Arial Narrow", Impact, sans-serif;
+  --font-ui: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Space Mono", Consolas, ui-monospace, monospace;
+  --halftone-light: radial-gradient(rgba(17, 17, 17, 0.14) 1px, transparent 1.15px);
+  --halftone-subtle: radial-gradient(rgba(17, 17, 17, 0.08) 1px, transparent 1.1px);
+
+  /* Override base tokens strictly to monochrome paper & sumi ink */
+  --bg-canvas: #F7F6F2;
+  --bg-surface: #F7F6F2;
+  --bg-elevated: #F7F6F2;
+  --bg-hover: #111111;
+  --border: #111111;
+  --border-strong: #111111;
+  --text-primary: #111111;
+  --text-muted: #111111;
+  --accent: #111111;
+  --accent-hover: #111111;
+  --accent-soft: #111111;
+  --accent-border: #111111;
+  --accent-text: #111111;
+  --on-accent: #F7F6F2;
+  --danger-bg: #111111;
+  --danger-border: #111111;
+  --danger-text: #F7F6F2;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+}
+
+/* Force sharp 0px manga corners & kill blurred shadows everywhere */
+html[data-theme="manga"] *,
+html[data-theme="manga"] *::before,
+html[data-theme="manga"] *::after {
+  border-radius: 0px !important;
+  box-sizing: border-box;
+}
+
+html[data-theme="manga"],
+html[data-theme="manga"] body {
+  background-color: var(--paper) !important;
+  background-image: var(--halftone-subtle) !important;
+  background-size: 6px 6px !important;
+  color: var(--ink) !important;
+  font-family: var(--font-ui) !important;
+}
+
+html[data-theme="manga"] button,
+html[data-theme="manga"] input,
+html[data-theme="manga"] select,
+html[data-theme="manga"] textarea {
+  font-family: var(--font-ui);
+}
+
+/* Uniform 2px technical drafting pen-nib SVG icons */
+html[data-theme="manga"] .tool-svg,
+html[data-theme="manga"] .btn-icon,
+html[data-theme="manga"] .brand-icon,
+html[data-theme="manga"] .quick-search-icon,
+html[data-theme="manga"] .suggest-icon,
+html[data-theme="manga"] .empty-icon {
+  stroke-width: 2 !important;
+  stroke-linecap: square !important;
+  stroke-linejoin: miter !important;
+}
+
+/* ==========================================================================
+   MANGA PANEL LAYOUT (6-8px gutters + 2.5px ink borders + 4px hard shadow)
+   ========================================================================== */
+html[data-theme="manga"] .app-shell {
+  padding: var(--gutter) !important;
+  gap: var(--gutter) !important;
+  background-color: var(--paper) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 7px 7px !important;
+}
+
+/* Top Navigation Panel */
+html[data-theme="manga"] .topbar {
+  background: var(--paper) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  padding: 8px 12px !important;
+  min-height: 56px !important;
+}
+
+html[data-theme="manga"] .brand-icon {
+  color: var(--ink) !important;
+  filter: none !important;
+}
+
+html[data-theme="manga"] .brand-name {
+  font-family: var(--font-display) !important;
+  font-size: 1.05rem !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.06em !important;
+  text-transform: uppercase !important;
+  color: var(--ink) !important;
+}
+
+/* Header Buttons: crisp inked rectangles, hard inversion on hover/active */
+html[data-theme="manga"] .icon-btn,
+html[data-theme="manga"] .upload-btn,
+html[data-theme="manga"] .mini-btn,
+html[data-theme="manga"] .outside-tab,
+html[data-theme="manga"] .outside-util-btn,
+html[data-theme="manga"] .seg-btn,
+html[data-theme="manga"] .tool-chip,
+html[data-theme="manga"] .aspect-chip,
+html[data-theme="manga"] .suggest-btn,
+html[data-theme="manga"] .ai-send-btn,
+html[data-theme="manga"] .export-option-btn,
+html[data-theme="manga"] .export-preset-btn,
+html[data-theme="manga"] .danger-btn,
+html[data-theme="manga"] .sheet-close,
+html[data-theme="manga"] .matte-toggle-btn {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: var(--ink-border-thin) !important;
+  box-shadow: var(--ink-shadow-sm) !important;
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: transform 70ms ease, background 70ms ease, color 70ms ease !important;
+}
+
+/* Primary Action Buttons start ink-filled */
+html[data-theme="manga"] .upload-btn,
+html[data-theme="manga"] .mini-btn.primary,
+html[data-theme="manga"] .ai-send-btn,
+html[data-theme="manga"] .danger-btn {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .icon-btn:hover:not(:disabled),
+html[data-theme="manga"] .mini-btn:hover:not(:disabled),
+html[data-theme="manga"] .outside-tab:hover,
+html[data-theme="manga"] .outside-util-btn:hover,
+html[data-theme="manga"] .seg-btn:hover,
+html[data-theme="manga"] .tool-chip:hover,
+html[data-theme="manga"] .aspect-chip:hover,
+html[data-theme="manga"] .suggest-btn:hover:not(:disabled),
+html[data-theme="manga"] .export-option-btn:hover:not(:disabled),
+html[data-theme="manga"] .export-preset-btn:hover:not(:disabled),
+html[data-theme="manga"] .sheet-close:hover,
+html[data-theme="manga"] .matte-toggle-btn:hover,
+html[data-theme="manga"] .icon-btn.active,
+html[data-theme="manga"] .outside-tab.active,
+html[data-theme="manga"] .seg-btn.active,
+html[data-theme="manga"] .tool-chip.active,
+html[data-theme="manga"] .aspect-chip.active,
+html[data-theme="manga"] .drawer-tile.selected,
+html[data-theme="manga"] .drawer-tile:hover,
+html[data-theme="manga"] .drawer-group-btn.active {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border-color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .icon-btn:active:not(:disabled),
+html[data-theme="manga"] .upload-btn:active:not(:disabled),
+html[data-theme="manga"] .mini-btn:active:not(:disabled),
+html[data-theme="manga"] .drawer-tile:active {
+  transform: translate(2px, 2px) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="manga"] .upload-btn:hover:not(:disabled),
+html[data-theme="manga"] .mini-btn.primary:hover:not(:disabled),
+html[data-theme="manga"] .ai-send-btn:hover:not(:disabled),
+html[data-theme="manga"] .danger-btn:hover:not(:disabled) {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .badge {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 1.5px solid var(--paper) !important;
+  box-shadow: none !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 700 !important;
+}
+
+/* Header Quick-Search Input */
+html[data-theme="manga"] .quick-search-icon {
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .quick-search-input {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: var(--ink-border-thin) !important;
+  box-shadow: var(--ink-shadow-sm) !important;
+  font-family: var(--font-mono) !important;
+}
+
+html[data-theme="manga"] .quick-search-input::placeholder {
+  color: #555555 !important;
+}
+
+html[data-theme="manga"] .quick-search-input:focus {
+  outline: none !important;
+  box-shadow: var(--ink-shadow) !important;
+}
+
+html[data-theme="manga"] .quick-search-clear {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .quick-search-results {
+  background: var(--paper) !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme="manga"] .qs-item {
+  color: var(--ink) !important;
+  font-family: var(--font-ui) !important;
+  font-weight: 700 !important;
+  border-bottom: 1px solid rgba(17, 17, 17, 0.16) !important;
+}
+
+html[data-theme="manga"] .qs-item:hover,
+html[data-theme="manga"] .qs-item.first {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .qs-item:hover .tool-svg,
+html[data-theme="manga"] .qs-item.first .tool-svg,
+html[data-theme="manga"] .qs-item:hover .qs-group,
+html[data-theme="manga"] .qs-item.first .qs-group {
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .qs-left .tool-svg,
+html[data-theme="manga"] .qs-group {
+  color: var(--ink) !important;
+  font-family: var(--font-mono) !important;
+}
+
+/* Error Banner */
+html[data-theme="manga"] .error-banner {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  margin: 0 !important;
+  font-family: var(--font-mono) !important;
+}
+
+html[data-theme="manga"] .error-dismiss {
+  color: var(--paper) !important;
+}
+
+/* ==========================================================================
+   CENTRAL RAW PHOTO CANVAS PANEL + COLOR-ACCURACY MATTE SAFEGUARD
+   ========================================================================== */
+html[data-theme="manga"] .viewer {
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  padding: 18px 18px 34px !important;
+  background-color: var(--matte-neutral) !important;
+  background-image: none !important;
+  transition: background-color 140ms ease !important;
+}
+
+html[data-theme="manga"] .viewer[data-matte="charcoal"] {
+  background-color: var(--matte-charcoal) !important;
+}
+
+html[data-theme="manga"] .viewer[data-matte="paper"] {
+  background-color: var(--paper) !important;
+  background-image: var(--halftone-subtle) !important;
+  background-size: 8px 8px !important;
+}
+
+html[data-theme="manga"] .viewer.drag-over {
+  outline: 4px dashed var(--ink) !important;
+  outline-offset: -8px !important;
+}
+
+/* Quick Matte Safeguard Toggle Button */
+html[data-theme="manga"] .matte-toggle-btn {
+  position: absolute;
+  bottom: 24px;
+  left: 12px;
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px !important;
+  padding: 0 9px !important;
+  font-size: 0.62rem !important;
+  cursor: pointer;
+}
+
+html[data-theme="manga"] .matte-swatch {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #111111;
+  background: var(--matte-neutral);
+  flex-shrink: 0;
+}
+html[data-theme="manga"] .matte-toggle-btn[data-matte="charcoal"] .matte-swatch {
+  background: var(--matte-charcoal);
+}
+html[data-theme="manga"] .matte-toggle-btn[data-matte="paper"] .matte-swatch {
+  background: var(--paper);
+}
+html[data-theme="manga"] .matte-toggle-btn:hover .matte-swatch {
+  border-color: var(--paper);
+}
+
+/* Empty State Upload Card (Halftone Screentone Background) */
+html[data-theme="manga"] .empty-state {
+  background-color: var(--paper) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 6px 6px !important;
+  border: 3px solid var(--ink) !important;
+  box-shadow: 6px 6px 0px var(--ink) !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .empty-state:hover {
+  background-color: var(--ink) !important;
+  background-image: none !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .empty-state:hover .empty-icon,
+html[data-theme="manga"] .empty-state:hover .empty-sub,
+html[data-theme="manga"] .empty-state:hover .format-list span {
+  color: var(--paper) !important;
+  border-color: var(--paper) !important;
+  background: transparent !important;
+}
+
+html[data-theme="manga"] .empty-title {
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  font-size: 1.15rem !important;
+  letter-spacing: 0.04em !important;
+}
+
+html[data-theme="manga"] .empty-sub {
+  font-family: var(--font-mono) !important;
+  font-size: 0.78rem !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .format-list span {
+  background: var(--paper) !important;
+  border: 1.5px solid var(--ink) !important;
+  color: var(--ink) !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 700 !important;
+}
+
+/* Crisp Manga Photo Frame */
+html[data-theme="manga"] .image-stage {
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0px rgba(17, 17, 17, 0.55);
+}
+
+/* Metadata Strip (Monospace EXIF Stamp) */
+html[data-theme="manga"] .meta-strip {
+  bottom: 4px !important;
+  left: 10px !important;
+  right: 10px !important;
+  color: var(--paper) !important;
+  background: var(--ink) !important;
+  padding: 2px 8px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 0.66rem !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.04em !important;
+}
+
+html[data-theme="manga"] .compare-pill {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 3px 3px 0px var(--ink) !important;
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.1em !important;
+}
+
+html[data-theme="manga"] .render-indicator {
+  width: 28px !important;
+  height: 6px !important;
+  background: var(--ink) !important;
+  border: 1.5px solid var(--paper) !important;
+  box-shadow: none !important;
+}
+
+/* Loading Overlay */
+html[data-theme="manga"] .loading-overlay {
+  background-color: rgba(247, 246, 242, 0.92) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 6px 6px !important;
+  backdrop-filter: none !important;
+  color: var(--ink) !important;
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.06em !important;
+}
+
+html[data-theme="manga"] .spinner {
+  border: 4px solid rgba(17, 17, 17, 0.18) !important;
+  border-top-color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .spinner.tiny {
+  border-color: rgba(247, 246, 242, 0.35) !important;
+  border-top-color: var(--paper) !important;
+}
+
+/* ==========================================================================
+   INK-SLASH BEFORE / AFTER COMPARISON SPLIT ("RAW" / "INKED" stamps)
+   ========================================================================== */
+html[data-theme="manga"] .split-divider {
+  width: 12px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="manga"] .ink-slash-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  filter: drop-shadow(2px 0 0 rgba(17, 17, 17, 0.45));
+}
+
+html[data-theme="manga"] .split-handle {
+  width: 34px !important;
+  height: 34px !important;
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: 2.5px solid var(--ink) !important;
+  box-shadow: 3px 3px 0px var(--ink) !important;
+  font-family: var(--font-display) !important;
+  transform: translate(-50%, -50%) rotate(45deg) !important;
+}
+
+html[data-theme="manga"] .split-handle span {
+  display: inline-block;
+  transform: rotate(-45deg);
+  font-size: 1rem;
+  font-weight: 900;
+}
+
+html[data-theme="manga"] .split-handle:hover {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.08) !important;
+}
+
+html[data-theme="manga"] .split-badge {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 3px 3px 0px var(--ink) !important;
+  font-family: var(--font-display) !important;
+  font-size: 0.72rem !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.12em !important;
+  padding: 3px 9px !important;
+}
+
+html[data-theme="manga"] .split-badge-before {
+  transform: rotate(-2deg);
+}
+
+html[data-theme="manga"] .split-badge-after {
+  transform: rotate(2deg);
+}
+
+/* ==========================================================================
+   RIGHT SIDEBAR — SEPARATE MANGA PANELS (Controls / Tool Drawer / AI Speech)
+   ========================================================================== */
+html[data-theme="manga"] .editor-tray {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  gap: var(--gutter) !important;
+  padding: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Control Panel (Active Sliders / Tool Options) */
+html[data-theme="manga"] .control-panel {
+  background: var(--paper) !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  padding: 12px 14px !important;
+}
+
+html[data-theme="manga"] .slider-label-btn,
+html[data-theme="manga"] .style-panel-title,
+html[data-theme="manga"] .brush-label {
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.06em !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .slider-value,
+html[data-theme="manga"] .hist-stat,
+html[data-theme="manga"] .hist-label,
+html[data-theme="manga"] .zoom-pct,
+html[data-theme="manga"] .export-meta,
+html[data-theme="manga"] .de-hint {
+  font-family: var(--font-mono) !important;
+  color: var(--ink) !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="manga"] .reset-hint {
+  font-family: var(--font-mono) !important;
+  color: var(--ink) !important;
+  opacity: 0.65;
+}
+
+/* Technical Pen-Ruler Range Sliders */
+html[data-theme="manga"] .slider-ruler {
+  left: 0 !important;
+  right: 0 !important;
+  height: 16px !important;
+  background-color: transparent !important;
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      #111111 0,
+      #111111 2px,
+      transparent 2px,
+      transparent 25%
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(17, 17, 17, 0.55) 0,
+      rgba(17, 17, 17, 0.55) 1px,
+      transparent 1px,
+      transparent 5%
+    ) !important;
+  background-size: 100% 14px, 100% 7px !important;
+}
+
+html[data-theme="manga"] .slider-fill {
+  height: 5px !important;
+  background: var(--ink) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="manga"] .slider-center-tick {
+  width: 3px !important;
+  height: 18px !important;
+  background: var(--ink) !important;
+}
+
+html[data-theme="manga"] .slider-bubble {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 2px solid var(--ink) !important;
+  box-shadow: 2px 2px 0px rgba(17, 17, 17, 0.35) !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="manga"] .slider-bubble::after {
+  border-top-color: var(--ink) !important;
+}
+
+/* All range sliders: halftone screentone track + sharp diamond ink thumb */
+html[data-theme="manga"] .range-slider::-webkit-slider-runnable-track {
+  height: 4px !important;
+  background-color: var(--paper) !important;
+  background-image: repeating-linear-gradient(
+    to right,
+    #111111 0,
+    #111111 1px,
+    transparent 1px,
+    transparent 8px
+  ) !important;
+  border: 1.5px solid var(--ink) !important;
+}
+
+html[data-theme="manga"] .range-slider::-moz-range-track {
+  height: 4px !important;
+  background: var(--paper) !important;
+  border: 1.5px solid var(--ink) !important;
+}
+
+html[data-theme="manga"] .precision-input::-webkit-slider-runnable-track {
+  height: 2px !important;
+  background: var(--ink) !important;
+  border: 0 !important;
+}
+
+html[data-theme="manga"] .precision-input::-moz-range-track {
+  height: 2px !important;
+  background: var(--ink) !important;
+  border: 0 !important;
+}
+
+html[data-theme="manga"] .range-slider::-webkit-slider-thumb {
+  width: 14px !important;
+  height: 14px !important;
+  margin-top: -6px !important;
+  background: var(--ink) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 0 0 0 2px var(--ink) !important;
+  transform: rotate(45deg) !important;
+}
+
+html[data-theme="manga"] .precision-input::-webkit-slider-thumb {
+  width: 14px !important;
+  height: 14px !important;
+  margin-top: -6px !important;
+  background: var(--ink) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 0 0 0 2px var(--ink) !important;
+  transform: rotate(45deg) !important;
+}
+
+html[data-theme="manga"] .range-slider::-moz-range-thumb,
+html[data-theme="manga"] .precision-input::-moz-range-thumb {
+  width: 14px !important;
+  height: 14px !important;
+  background: var(--ink) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 0 0 0 2px var(--ink) !important;
+  transform: rotate(45deg) !important;
+}
+
+html[data-theme="manga"] .tool-chip.modified::after {
+  background: var(--ink) !important;
+  height: 3px !important;
+  bottom: 2px !important;
+}
+html[data-theme="manga"] .tool-chip.active.modified::after {
+  background: var(--paper) !important;
+}
+
+html[data-theme="manga"] .done-confirm-btn.is-saved {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border-color: var(--ink) !important;
+}
+
+/* ==========================================================================
+   TOOLBOX PANEL (Halftone Screentone Backdrop + Sharp Ink Tiles)
+   ========================================================================== */
+html[data-theme="manga"] .outside-toolbox {
+  background-color: var(--paper) !important;
+  background-image: var(--halftone-subtle) !important;
+  background-size: 6px 6px !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+}
+
+html[data-theme="manga"] .outside-toolbox-bar {
+  background-color: var(--paper-alt) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 5px 5px !important;
+  border-bottom: var(--ink-border-thin) !important;
+}
+
+html[data-theme="manga"] .drawer-section-title {
+  font-family: var(--font-display) !important;
+  font-size: 0.72rem !important;
+  font-weight: 900 !important;
+  letter-spacing: 0.12em !important;
+  color: var(--ink) !important;
+  background-color: var(--paper-alt) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 5px 5px !important;
+  padding: 4px 8px !important;
+  border: 1.5px solid var(--ink) !important;
+}
+
+html[data-theme="manga"] .drawer-section-count {
+  font-family: var(--font-mono) !important;
+  color: var(--ink) !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="manga"] .drawer-tile {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: var(--ink-border-thin) !important;
+  box-shadow: var(--ink-shadow-sm) !important;
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.03em !important;
+}
+
+html[data-theme="manga"] .drawer-tile .tool-svg {
+  color: var(--ink) !important;
+  opacity: 1 !important;
+}
+
+html[data-theme="manga"] .drawer-tile:hover .tool-svg,
+html[data-theme="manga"] .drawer-tile.selected .tool-svg {
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .drawer-tile.active-edit::after {
+  background: var(--ink) !important;
+  height: 3px !important;
+  width: 22px !important;
+  bottom: 3px !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="manga"] .drawer-tile.selected.active-edit::after,
+html[data-theme="manga"] .drawer-tile:hover.active-edit::after {
+  background: var(--paper) !important;
+}
+
+/* ==========================================================================
+   MANGA SPEECH-BUBBLE AI COMMAND BAR + SPEED-LINE LOADING ANIMATION
+   ========================================================================== */
+html[data-theme="manga"] .ai-chat-bar.manga-speech-bubble {
+  position: relative !important;
+  background: var(--paper) !important;
+  border: 3px solid var(--ink) !important;
+  box-shadow: var(--ink-shadow) !important;
+  padding: 8px 10px !important;
+  margin-top: 2px !important;
+  overflow: visible !important;
+}
+
+/* Angular inked speech-bubble tail pointing toward the central RAW canvas */
+html[data-theme="manga"] .speech-tail {
+  position: absolute;
+  left: -13px;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  border-right: 13px solid var(--ink);
+  pointer-events: none;
+  z-index: 2;
+}
+
+html[data-theme="manga"] .speech-tail::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: -6px;
+  width: 0;
+  height: 0;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-right: 9px solid var(--paper);
+}
+
+@media (max-width: 959px) {
+  html[data-theme="manga"] .speech-tail {
+    left: 28px;
+    top: -13px;
+    transform: none;
+    border-left: 9px solid transparent;
+    border-right: 9px solid transparent;
+    border-bottom: 13px solid var(--ink);
+    border-top: 0;
+  }
+  html[data-theme="manga"] .speech-tail::after {
+    left: -6px;
+    top: 4px;
+    border-left: 6px solid transparent;
+    border-right: 6px solid transparent;
+    border-bottom: 9px solid var(--paper);
+    border-top: 0;
+  }
+}
+
+/* Animated Manga Speed-Lines inside command bar while Gemini processes */
+html[data-theme="manga"] .manga-speed-lines {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background-image: repeating-linear-gradient(
+    -70deg,
+    transparent 0,
+    transparent 8px,
+    rgba(17, 17, 17, 0.16) 8px,
+    rgba(17, 17, 17, 0.16) 11px,
+    transparent 11px,
+    transparent 18px,
+    rgba(17, 17, 17, 0.28) 18px,
+    rgba(17, 17, 17, 0.28) 20px
+  );
+  background-size: 200% 100%;
+  animation: mangaSpeedLines 0.35s linear infinite;
+}
+
+html[data-theme="manga"] .ai-chat-bar.is-busy .manga-speed-lines {
+  display: block;
+}
+
+@keyframes mangaSpeedLines {
+  from { background-position: 0 0; }
+  to { background-position: 64px 0; }
+}
+
+html[data-theme="manga"] .ai-chat-input {
+  position: relative;
+  z-index: 2;
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: var(--ink-border-thin) !important;
+  font-family: var(--font-ui) !important;
+  font-weight: 600 !important;
+}
+
+html[data-theme="manga"] .ai-chat-input::placeholder {
+  color: #5a5a5a !important;
+}
+
+html[data-theme="manga"] .suggest-btn,
+html[data-theme="manga"] .ai-send-btn {
+  position: relative;
+  z-index: 2;
+}
+
+html[data-theme="manga"] .ai-response-strip,
+html[data-theme="manga"] .mask-target-strip {
+  background: var(--paper) !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow-sm) !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .ai-tag,
+html[data-theme="manga"] .mentor-tag,
+html[data-theme="manga"] .mask-tag,
+html[data-theme="manga"] .double-tag,
+html[data-theme="manga"] .heal-tag {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 1.5px solid var(--ink) !important;
+  font-family: var(--font-display) !important;
+  letter-spacing: 0.08em !important;
+}
+
+html[data-theme="manga"] .ai-pill,
+html[data-theme="manga"] .mentor-pill {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: 1.5px solid var(--ink) !important;
+  font-family: var(--font-mono) !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="manga"] .ai-pill:hover,
+html[data-theme="manga"] .mentor-pill:hover {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+/* ==========================================================================
+   FLOATING HISTOGRAM, ZOOM PILL, SHEETS & EDIT HISTORY STACK
+   ========================================================================== */
+html[data-theme="manga"] .histogram-card,
+html[data-theme="manga"] .zoom-bar {
+  background: var(--paper) !important;
+  border: var(--ink-border) !important;
+  box-shadow: var(--ink-shadow) !important;
+  backdrop-filter: none !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .histogram-canvas {
+  background: #141414 !important;
+  border: 1.5px solid var(--ink) !important;
+}
+
+html[data-theme="manga"] .zoom-btn,
+html[data-theme="manga"] .zoom-pct {
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .zoom-btn:hover:not(:disabled),
+html[data-theme="manga"] .zoom-pct:hover {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .hist-stat.warn-blue,
+html[data-theme="manga"] .hist-stat.warn-red {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .sheet-backdrop {
+  background-color: rgba(17, 17, 17, 0.55) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 6px 6px !important;
+}
+
+html[data-theme="manga"] .sheet {
+  background: var(--paper) !important;
+  border: 3px solid var(--ink) !important;
+  box-shadow: 6px 6px 0px var(--ink) !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .sheet-header {
+  background-color: var(--paper-alt) !important;
+  background-image: var(--halftone-light) !important;
+  background-size: 5px 5px !important;
+  border-bottom: var(--ink-border) !important;
+}
+
+html[data-theme="manga"] .sheet-title {
+  font-family: var(--font-display) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.06em !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .edit-row,
+html[data-theme="manga"] .edit-row.ai-row,
+html[data-theme="manga"] .edit-row.double-row,
+html[data-theme="manga"] .diagnosis-card,
+html[data-theme="manga"] .option-card {
+  background: var(--paper) !important;
+  border: var(--ink-border-thin) !important;
+  box-shadow: var(--ink-shadow-sm) !important;
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .edit-row-val,
+html[data-theme="manga"] .edit-row-name,
+html[data-theme="manga"] .option-title {
+  color: var(--ink) !important;
+}
+
+html[data-theme="manga"] .edit-row-val {
+  font-family: var(--font-mono) !important;
+  font-weight: 700 !important;
+}
+
+html[data-theme="manga"] .edit-row-del {
+  background: var(--paper) !important;
+  color: var(--ink) !important;
+  border: 1.5px solid var(--ink) !important;
+}
+
+html[data-theme="manga"] .edit-row-del:hover {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+}
+
+html[data-theme="manga"] .curves-svg {
+  background: var(--paper) !important;
+  border: var(--ink-border-thin) !important;
+}
+
+html[data-theme="manga"] .curve-grid {
+  stroke: rgba(17, 17, 17, 0.2) !important;
+}
+
+html[data-theme="manga"] .curve-diag {
+  stroke: rgba(17, 17, 17, 0.4) !important;
+}
+
+html[data-theme="manga"] .sel-pin,
+html[data-theme="manga"] .bokeh-focus-dot {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 0 0 0 2px var(--ink) !important;
+}
+
+html[data-theme="manga"] .bokeh-reticle,
+html[data-theme="manga"] .sig-drag-box,
+html[data-theme="manga"] .text-drag-handle {
+  border-color: var(--ink) !important;
+  box-shadow: 0 0 0 1.5px var(--paper) !important;
+}
+
+html[data-theme="manga"] .text-drag-handle {
+  background: var(--ink) !important;
+  color: var(--paper) !important;
+  font-family: var(--font-mono) !important;
+}
+
+html[data-theme="manga"] .toggle-switch {
+  border: var(--ink-border-thin) !important;
+  background: var(--paper) !important;
+}
+
+html[data-theme="manga"] .toggle-switch[aria-pressed="true"] {
+  background: var(--ink) !important;
+}
+
+html[data-theme="manga"] .toggle-switch::after {
+  background: var(--ink) !important;
+}
+
+html[data-theme="manga"] .toggle-switch[aria-pressed="true"]::after {
+  background: var(--paper) !important;
+}
+
+/* Adaptive Full-Space Manga Spread (keep gutters & crisp panels intact) */
+@media (min-width: 960px) {
+  html[data-theme="manga"] .app-shell {
+    grid-template-columns: minmax(0, 1fr) clamp(286px, 24vw, 360px) !important;
+    grid-template-rows: auto auto minmax(0, 1fr) !important;
+  }
+
+  html[data-theme="manga"] .app-shell.is-fullscreen {
+    grid-template-columns: minmax(0, 1fr) 0px !important;
+  }
+
+  html[data-theme="manga"] .editor-tray {
+    border-left: 0 !important;
+    padding-bottom: 0 !important;
+  }
+
+  html[data-theme="manga"] .editor-tray .outside-dock-tables {
+    padding: 10px 12px 14px !important;
+  }
+}
+
+/* ==========================================================================
+   STEP 12: STUDIO SUITE MODAL (Contact Sheet / Recipe Card / Guided Practice)
+   ========================================================================== */
+html[data-theme="manga"] .studio-sheet {
+  width: min(760px, 96vw) !important;
+  max-height: 90dvh !important;
+  overflow-y: auto !important;
+}
+
+html[data-theme="manga"] .studio-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 14px 0;
+  flex-wrap: wrap;
+}
+
+html[data-theme="manga"] .studio-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+html[data-theme="manga"] .studio-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+html[data-theme="manga"] .studio-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+html[data-theme="manga"] .recipe-preview-wrap {
+  border: var(--ink-border);
+  box-shadow: var(--ink-shadow-sm);
+  background: var(--paper-alt);
+  padding: 6px;
+}
+
+html[data-theme="manga"] .recipe-card-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+html[data-theme="manga"] .practice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+html[data-theme="manga"] .practice-card {
+  border: var(--ink-border-thin);
+  background: var(--paper);
+  padding: 10px 12px;
+  box-shadow: var(--ink-shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-theme="manga"] .practice-card.done {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+html[data-theme="manga"] .practice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+html[data-theme="manga"] .practice-title {
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+}
+
+html[data-theme="manga"] .practice-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border: 1.5px solid currentColor;
+}
+
+html[data-theme="manga"] .practice-goal,
+html[data-theme="manga"] .practice-hint {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+html[data-theme="manga"] .practice-hint {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
+/* ==========================================================================
+   DUAL-THEME SWITCHER PILL & SPLIT STAMP (scoped under manga only)
+   ========================================================================== */
+html[data-theme="manga"] .stamp-darkroom {
+  display: none !important;
+}
+
+html[data-theme="manga"] .stamp-manga {
+  display: inline;
+}
+
+html[data-theme="manga"] .theme-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 2px solid #111111;
+  background: #F7F6F2;
+  box-shadow: 2px 2px 0px #111111;
+  flex-shrink: 0;
+}
+
+html[data-theme="manga"] .theme-switch-btn {
+  border: none;
+  background: transparent;
+  color: #111111;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 4px 8px;
+  cursor: pointer;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+html[data-theme="manga"] .theme-switch-btn + .theme-switch-btn {
+  border-left: 2px solid #111111;
+}
+
+html[data-theme="manga"] .theme-switch-btn.active {
+  background: #111111;
+  color: #F7F6F2;
+}
+
+html[data-theme="manga"] .lp-nav-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  html[data-theme="manga"] .theme-switch-btn {
+    font-size: 0.56rem;
+    padding: 4px 6px;
+  }
+}
+
+html[data-theme="manga"] .queue-status-pill {
+  background: #F7F6F2 !important;
+  color: #111111 !important;
+  border: 2.5px solid #111111 !important;
+  box-shadow: 4px 4px 0px #111111 !important;
+  font-family: "JetBrains Mono", ui-monospace, monospace !important;
+  text-transform: uppercase !important;
+}
+
+html[data-theme="manga"] .queue-dot {
+  background: #111111 !important;
+}
+
+/* ==========================================================================
+   SURFACE MICRO-TEXTURE, VIEWFINDER & DETENT FEEDBACK (MANGA)
+   ========================================================================== */
+html[data-theme="manga"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0.025;
+  background-image: url("data:image/png;base64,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");
+  background-repeat: repeat;
+  background-size: 128px 128px;
+}
+
+/* Keep manga paper crisp and stark monochrome */
+html[data-theme="manga"] .ambient-backlight {
+  opacity: 0 !important;
+}
+
+html[data-theme="manga"] .viewfinder-stage {
+  background: #F7F6F2 !important;
+  border: 3px solid #111111 !important;
+  box-shadow: 6px 6px 0px #111111 !important;
+  color: #111111 !important;
+}
+
+html[data-theme="manga"] .vf-bracket {
+  border-color: #111111 !important;
+  opacity: 1 !important;
+}
+
+html[data-theme="manga"] .film-card {
+  background: #F7F6F2 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 3px 3px 0px #111111 !important;
+  color: #111111 !important;
+}
+
+html[data-theme="manga"] .film-sprockets {
+  background: repeating-linear-gradient(
+    to right,
+    #111111 0px,
+    #111111 5px,
+    transparent 5px,
+    transparent 11px
+  ) !important;
+  opacity: 0.8 !important;
+}
+
+html[data-theme="manga"] .is-slider-dragging .slider-value {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+  padding: 1px 5px !important;
+}
+
+html[data-theme="manga"] .brush-slider-col:has(input.is-bipolar)::after {
+  background: #111111;
+}
+
+html[data-theme="manga"] .brush-slider-col.is-zero-detent::after {
+  background: #111111;
+  box-shadow: none;
+  width: 2.5px;
+}
+
+html[data-theme="manga"] .film-badge {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+  border: 1px solid #F7F6F2 !important;
+}
+
+html[data-theme="manga"] .sig-template-card {
+  background: #F7F6F2 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 2px 2px 0px #111111 !important;
+  color: #111111 !important;
+}
+
+html[data-theme="manga"] .sig-template-card:hover {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+}
+
+html[data-theme="manga"] .sig-template-badge {
+  color: inherit !important;
+}
+
+html[data-theme="manga"] .scope-tab-btn,
+html[data-theme="manga"] .hud-tool-btn {
+  background: #F7F6F2 !important;
+  color: #111111 !important;
+  border: 1.5px solid #111111 !important;
+  opacity: 1 !important;
+}
+
+html[data-theme="manga"] .scope-tab-btn.active,
+html[data-theme="manga"] .hud-tool-btn.active {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+}
+
+html[data-theme="manga"] .zone-legend-bar {
+  background: #F7F6F2 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 3px 3px 0px #111111 !important;
+}
+
+html[data-theme="manga"] .snap-bar {
+  background: #F7F6F2 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 2px 2px 0px #111111 !important;
+}
+
+html[data-theme="manga"] .snap-btn {
+  color: #111111 !important;
+  opacity: 1 !important;
+}
+
+html[data-theme="manga"] .snap-btn.active {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+}
+
+html[data-theme="manga"] .group-eye-btn.is-bypassed {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+}

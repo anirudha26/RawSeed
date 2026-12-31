@@ -1,0 +1,1227 @@
+/* ==========================================================================
+   RawSeed — Optical Rangefinder Darkroom Theme (Default)
+   Strictly scoped under html[data-theme="darkroom"]. Zero JS/backend changes.
+   ========================================================================== */
+
+html[data-theme="darkroom"] {
+  --theme-bg: #111214;
+  --theme-panel: #18191C;
+  --theme-elevated: #212328;
+  --theme-hover: #212328;
+  --theme-border: rgba(255, 255, 255, 0.08);
+  --theme-border-strong: rgba(255, 255, 255, 0.16);
+  --theme-text: #F2F2F0;
+  --theme-muted: #8E929B;
+  --theme-accent: #E04F33;
+  --theme-accent-hover: #EE5E42;
+  --theme-accent-soft: rgba(224, 79, 51, 0.16);
+  --theme-accent-border: rgba(224, 79, 51, 0.45);
+  --theme-accent-text: #F2F2F0;
+  --theme-on-accent: #F2F2F0;
+  --theme-danger-bg: #241013;
+  --theme-danger-border: rgba(224, 79, 51, 0.55);
+  --theme-danger-text: #FCA5A5;
+  --theme-radius-sm: 4px;
+  --theme-radius-md: 4px;
+  --theme-radius-lg: 6px;
+  --theme-shadow: 0 24px 64px rgba(0, 0, 0, 0.58);
+  --theme-shadow-sm: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --dr-bg: #111214;
+  --dr-panel: #18191C;
+  --dr-hover: #212328;
+  --dr-track: #2C2E35;
+  --dr-text: #F2F2F0;
+  --dr-muted: #8E929B;
+  --dr-accent: #E04F33;
+  --dr-accent-hover: #EE5E42;
+  --dr-accent-soft: rgba(224, 79, 51, 0.16);
+  --dr-border: rgba(255, 255, 255, 0.08);
+  --dr-border-strong: rgba(255, 255, 255, 0.16);
+  --dr-glass: rgba(24, 25, 28, 0.78);
+  --dr-radius: 4px;
+  --dr-font-ui: "Inter", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --dr-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Base token overrides */
+  --bg-canvas: #111214;
+  --bg-surface: #18191C;
+  --bg-elevated: #212328;
+  --bg-hover: #212328;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #F2F2F0;
+  --text-muted: #8E929B;
+  --accent: #E04F33;
+  --accent-hover: #EE5E42;
+  --accent-soft: rgba(224, 79, 51, 0.16);
+  --accent-border: rgba(224, 79, 51, 0.45);
+  --accent-text: #F2F2F0;
+  --on-accent: #F2F2F0;
+  --radius-sm: 4px;
+  --radius-md: 4px;
+  --radius-lg: 4px;
+
+  color-scheme: dark;
+  background-color: var(--dr-bg);
+  color: var(--dr-text);
+  font-family: var(--dr-font-ui);
+}
+
+html[data-theme="darkroom"] body {
+  margin: 0;
+  background-color: var(--dr-bg) !important;
+  background-image: none !important;
+  color: var(--dr-text) !important;
+  font-family: var(--dr-font-ui) !important;
+}
+
+html[data-theme="darkroom"] button,
+html[data-theme="darkroom"] input,
+html[data-theme="darkroom"] select,
+html[data-theme="darkroom"] textarea {
+  font-family: var(--dr-font-ui);
+}
+
+/* Tabular mono readouts for precision telemetry */
+html[data-theme="darkroom"] .slider-value,
+html[data-theme="darkroom"] .meta-strip,
+html[data-theme="darkroom"] .histogram-stats,
+html[data-theme="darkroom"] .hist-stat,
+html[data-theme="darkroom"] .zoom-readout,
+html[data-theme="darkroom"] .badge,
+html[data-theme="darkroom"] .format-list span,
+html[data-theme="darkroom"] .practice-badge,
+html[data-theme="darkroom"] .lp-step-num,
+html[data-theme="darkroom"] .mock-val,
+html[data-theme="darkroom"] .lp-format-badges span {
+  font-family: var(--dr-font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Hide Manga-only decorative elements in Darkroom mode */
+html[data-theme="darkroom"] .ink-slash-svg,
+html[data-theme="darkroom"] .stamp-manga,
+html[data-theme="darkroom"] .speech-tail,
+html[data-theme="darkroom"] .manga-speed-lines {
+  display: none !important;
+}
+
+html[data-theme="darkroom"] .stamp-darkroom {
+  display: inline;
+}
+
+/* ==========================================================================
+   TOP-BAR THEME SWITCHER PILL (DARKROOM | MANGA)
+   ========================================================================== */
+html[data-theme="darkroom"] .theme-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--dr-border);
+  flex-shrink: 0;
+}
+
+html[data-theme="darkroom"] .theme-switch-btn {
+  border: none;
+  background: transparent;
+  color: var(--dr-muted);
+  font-family: var(--dr-font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+html[data-theme="darkroom"] .theme-switch-btn:hover {
+  color: var(--dr-text);
+  background: var(--dr-hover);
+}
+
+html[data-theme="darkroom"] .theme-switch-btn.active {
+  background: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+/* ==========================================================================
+   EDITOR APP SHELL & PANELS
+   ========================================================================== */
+html[data-theme="darkroom"] .app-shell {
+  background: var(--dr-bg) !important;
+  gap: 1px;
+}
+
+html[data-theme="darkroom"] .topbar {
+  background: rgba(24, 25, 28, 0.92) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: none !important;
+  border-bottom: 1px solid var(--dr-border) !important;
+  box-shadow: none !important;
+  padding: 8px 14px;
+}
+
+html[data-theme="darkroom"] .brand-icon {
+  color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .brand-name {
+  font-family: var(--dr-font-ui);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dr-text);
+}
+
+/* Search bar */
+html[data-theme="darkroom"] .quick-search-input {
+  background: #111214;
+  color: var(--dr-text);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  font-size: 0.78rem;
+}
+
+html[data-theme="darkroom"] .quick-search-input:focus {
+  border-color: var(--dr-accent);
+  outline: none;
+}
+
+html[data-theme="darkroom"] .quick-search-input::placeholder {
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .quick-search-results {
+  background: var(--dr-panel);
+  border: 1px solid var(--dr-border-strong);
+  border-radius: var(--dr-radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+/* Topbar Buttons */
+html[data-theme="darkroom"] .icon-btn,
+html[data-theme="darkroom"] .mini-btn,
+html[data-theme="darkroom"] .outside-util-btn {
+  background: transparent;
+  color: var(--dr-text);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  box-shadow: none;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+html[data-theme="darkroom"] .icon-btn:hover:not(:disabled),
+html[data-theme="darkroom"] .mini-btn:hover:not(:disabled),
+html[data-theme="darkroom"] .outside-util-btn:hover:not(:disabled) {
+  background: var(--dr-hover);
+  border-color: var(--dr-border-strong);
+}
+
+html[data-theme="darkroom"] .icon-btn[aria-pressed="true"],
+html[data-theme="darkroom"] .mini-btn.active {
+  background: var(--dr-accent-soft);
+  border-color: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+/* Primary Action Buttons (Export, Upload, Done, Run) -> Optical Vermilion */
+html[data-theme="darkroom"] #export-btn:not(:disabled),
+html[data-theme="darkroom"] .upload-btn,
+html[data-theme="darkroom"] .mini-btn.primary,
+html[data-theme="darkroom"] .ai-send-btn,
+html[data-theme="darkroom"] .apply-option-btn {
+  background: var(--dr-accent) !important;
+  color: #F2F2F0 !important;
+  border: 1px solid var(--dr-accent) !important;
+  border-radius: var(--dr-radius) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="darkroom"] #export-btn:not(:disabled):hover,
+html[data-theme="darkroom"] .upload-btn:hover,
+html[data-theme="darkroom"] .mini-btn.primary:hover:not(:disabled),
+html[data-theme="darkroom"] .ai-send-btn:hover:not(:disabled) {
+  background: var(--dr-accent-hover) !important;
+  border-color: var(--dr-accent-hover) !important;
+}
+
+html[data-theme="darkroom"] .badge {
+  background: var(--dr-accent);
+  color: #F2F2F0;
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   CALIBRATED VIEWPORT CANVAS + DARK-GLASS FLOATING CONTROLS
+   ========================================================================== */
+html[data-theme="darkroom"] .viewer {
+  background: #111214 !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="darkroom"] .viewer[data-matte="neutral"] {
+  background: #111214 !important;
+}
+
+html[data-theme="darkroom"] .viewer[data-matte="charcoal"] {
+  background: #1C1C1C !important;
+}
+
+html[data-theme="darkroom"] .viewer[data-matte="paper"] {
+  background: #7A7A7A !important;
+}
+
+html[data-theme="darkroom"] .empty-state {
+  background: rgba(24, 25, 28, 0.72);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: var(--dr-radius);
+  color: var(--dr-text);
+  box-shadow: none;
+}
+
+html[data-theme="darkroom"] .empty-sub {
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .format-list span {
+  background: #212328;
+  color: var(--dr-muted);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+}
+
+/* Translucent dark-glass floating viewport controls */
+html[data-theme="darkroom"] .matte-toggle-btn,
+html[data-theme="darkroom"] .zoom-bar,
+html[data-theme="darkroom"] .histogram-card,
+html[data-theme="darkroom"] .compare-pill,
+html[data-theme="darkroom"] .meta-strip {
+  background: var(--dr-glass) !important;
+  backdrop-filter: blur(14px) !important;
+  -webkit-backdrop-filter: blur(14px) !important;
+  border: 1px solid var(--dr-border) !important;
+  border-radius: var(--dr-radius) !important;
+  color: var(--dr-text) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+}
+
+html[data-theme="darkroom"] .matte-swatch {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+}
+
+/* ==========================================================================
+   HAIRLINE BEFORE / AFTER SPLIT (RAW | GRADED)
+   ========================================================================== */
+html[data-theme="darkroom"] .split-divider {
+  width: 1px !important;
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(224, 79, 51, 0.95) 50%,
+    rgba(255, 255, 255, 0.92) 100%
+  ) !important;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="darkroom"] .split-handle {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px !important;
+  background: var(--dr-glass) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(224, 79, 51, 0.9) !important;
+  color: #F2F2F0 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5) !important;
+}
+
+html[data-theme="darkroom"] .split-badge {
+  background: var(--dr-glass) !important;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--dr-border-strong) !important;
+  border-radius: var(--dr-radius) !important;
+  color: #F2F2F0 !important;
+  font-family: var(--dr-font-mono) !important;
+  font-size: 0.65rem !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.1em !important;
+  padding: 4px 8px !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="darkroom"] .split-badge-after {
+  border-color: rgba(224, 79, 51, 0.65) !important;
+  color: #F2F2F0 !important;
+}
+
+/* ==========================================================================
+   RIGHT SIDEBAR — MATTE SLATE PANELS, TOOL TILES & CONTROL DRAWER
+   ========================================================================== */
+html[data-theme="darkroom"] .control-dock,
+html[data-theme="darkroom"] .control-panel,
+html[data-theme="darkroom"] .outside-tools-panel,
+html[data-theme="darkroom"] .sheet {
+  background: var(--dr-panel) !important;
+  color: var(--dr-text) !important;
+  border-color: var(--dr-border) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="darkroom"] .control-dock {
+  border-left: 1px solid var(--dr-border) !important;
+}
+
+html[data-theme="darkroom"] .control-panel,
+html[data-theme="darkroom"] .outside-tools-panel {
+  border-bottom: 1px solid var(--dr-border) !important;
+}
+
+html[data-theme="darkroom"] .slider-label,
+html[data-theme="darkroom"] .brush-label,
+html[data-theme="darkroom"] .style-panel-title,
+html[data-theme="darkroom"] .drawer-section-title,
+html[data-theme="darkroom"] .sheet-title {
+  color: var(--dr-text) !important;
+  font-family: var(--dr-font-ui) !important;
+  letter-spacing: 0.03em;
+}
+
+html[data-theme="darkroom"] .drawer-section-count,
+html[data-theme="darkroom"] .de-hint,
+html[data-theme="darkroom"] .raw-field > span {
+  color: var(--dr-muted) !important;
+}
+
+html[data-theme="darkroom"] .slider-value {
+  color: var(--dr-text) !important;
+  font-size: 0.78rem;
+}
+
+/* Tool tiles & chips */
+html[data-theme="darkroom"] .drawer-tile,
+html[data-theme="darkroom"] .tool-chip,
+html[data-theme="darkroom"] .cat-tab,
+html[data-theme="darkroom"] .seg-btn {
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--dr-muted);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  box-shadow: none;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+html[data-theme="darkroom"] .drawer-tile:hover,
+html[data-theme="darkroom"] .tool-chip:hover,
+html[data-theme="darkroom"] .cat-tab:hover,
+html[data-theme="darkroom"] .seg-btn:hover {
+  background: var(--dr-hover);
+  color: var(--dr-text);
+  border-color: var(--dr-border-strong);
+}
+
+html[data-theme="darkroom"] .drawer-tile.selected,
+html[data-theme="darkroom"] .tool-chip.active,
+html[data-theme="darkroom"] .cat-tab.active,
+html[data-theme="darkroom"] .seg-btn.active,
+html[data-theme="darkroom"] .drawer-group-btn.active {
+  background: var(--dr-accent-soft) !important;
+  color: var(--dr-text) !important;
+  border-color: var(--dr-accent) !important;
+}
+
+html[data-theme="darkroom"] .drawer-tile.active-edit::after {
+  background: var(--dr-accent) !important;
+  border-radius: 999px !important;
+}
+
+html[data-theme="darkroom"] .tool-svg {
+  stroke-width: 1.75;
+}
+
+/* ==========================================================================
+   PRECISION LENS SLIDERS (2px #2C2E35 track, #E04F33 fill, 3x14px needle)
+   ========================================================================== */
+html[data-theme="darkroom"] .slider-ruler {
+  background-image: repeating-linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.14) 0px,
+    rgba(255, 255, 255, 0.14) 1px,
+    transparent 1px,
+    transparent 12px
+  );
+  background-position: bottom center;
+  background-size: 100% 5px;
+  background-repeat: no-repeat;
+}
+
+html[data-theme="darkroom"] .range-slider,
+html[data-theme="darkroom"] .precision-input {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 22px;
+  background: transparent;
+  cursor: pointer;
+}
+
+html[data-theme="darkroom"] .range-slider::-webkit-slider-runnable-track,
+html[data-theme="darkroom"] .precision-input::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 1px;
+  background:
+    linear-gradient(
+      to right,
+      var(--dr-accent) 0%,
+      var(--dr-accent) var(--range-pct, 0%),
+      var(--dr-track) var(--range-pct, 0%),
+      var(--dr-track) 100%
+    );
+}
+
+html[data-theme="darkroom"] .range-slider::-moz-range-track,
+html[data-theme="darkroom"] .precision-input::-moz-range-track {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dr-track);
+}
+
+html[data-theme="darkroom"] .range-slider::-moz-range-progress,
+html[data-theme="darkroom"] .precision-input::-moz-range-progress {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .range-slider::-webkit-slider-thumb,
+html[data-theme="darkroom"] .precision-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 3px;
+  height: 14px;
+  margin-top: -6px;
+  background: var(--dr-accent);
+  border: 1px solid #F2F2F0;
+  border-radius: 1px;
+  box-shadow: 0 0 0 2px rgba(224, 79, 51, 0.22);
+  transform: none;
+}
+
+html[data-theme="darkroom"] .range-slider::-moz-range-thumb,
+html[data-theme="darkroom"] .precision-input::-moz-range-thumb {
+  width: 3px;
+  height: 14px;
+  background: var(--dr-accent);
+  border: 1px solid #F2F2F0;
+  border-radius: 1px;
+  box-shadow: 0 0 0 2px rgba(224, 79, 51, 0.22);
+  transform: none;
+}
+
+/* AI Command Bar */
+html[data-theme="darkroom"] .ai-chat-bar {
+  background: var(--dr-panel) !important;
+  border: 1px solid var(--dr-border) !important;
+  border-radius: var(--dr-radius) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="darkroom"] .ai-chat-input,
+html[data-theme="darkroom"] .raw-input {
+  background: #111214 !important;
+  color: var(--dr-text) !important;
+  border: 1px solid var(--dr-border) !important;
+  border-radius: var(--dr-radius) !important;
+}
+
+html[data-theme="darkroom"] .ai-chat-input:focus,
+html[data-theme="darkroom"] .raw-input:focus {
+  border-color: var(--dr-accent) !important;
+  outline: none;
+}
+
+html[data-theme="darkroom"] .ai-chat-input::placeholder {
+  color: var(--dr-muted) !important;
+}
+
+html[data-theme="darkroom"] .ai-response-bar {
+  background: var(--dr-hover);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  color: var(--dr-text);
+}
+
+/* Modals & Studio Suite */
+html[data-theme="darkroom"] .sheet {
+  border: 1px solid var(--dr-border-strong) !important;
+  border-radius: 6px !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65) !important;
+}
+
+html[data-theme="darkroom"] .sheet-header {
+  border-bottom: 1px solid var(--dr-border) !important;
+}
+
+html[data-theme="darkroom"] .sheet-close {
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .sheet-close:hover {
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .studio-sheet {
+  width: min(760px, 96vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+
+html[data-theme="darkroom"] .studio-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px 0;
+  flex-wrap: wrap;
+}
+
+html[data-theme="darkroom"] .studio-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+html[data-theme="darkroom"] .studio-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+html[data-theme="darkroom"] .studio-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--dr-font-mono);
+  font-size: 0.74rem;
+  color: var(--dr-text);
+  cursor: pointer;
+}
+
+html[data-theme="darkroom"] .recipe-preview-wrap {
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  background: #111214;
+  padding: 6px;
+}
+
+html[data-theme="darkroom"] .recipe-card-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+html[data-theme="darkroom"] .practice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+html[data-theme="darkroom"] .practice-card {
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  background: #111214;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-theme="darkroom"] .practice-card.done {
+  background: var(--dr-accent-soft);
+  border-color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .practice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+html[data-theme="darkroom"] .practice-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .practice-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dr-border-strong);
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .practice-card.done .practice-badge {
+  background: var(--dr-accent);
+  border-color: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+html[data-theme="darkroom"] .practice-goal,
+html[data-theme="darkroom"] .practice-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .practice-hint {
+  font-family: var(--dr-font-mono);
+  font-size: 0.68rem;
+}
+
+/* ==========================================================================
+   COVER PAGE (/) — OPTICAL RANGEFINDER DARKROOM EDITION
+   ========================================================================== */
+html[data-theme="darkroom"] .lp-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 24px;
+  background: rgba(17, 18, 20, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--dr-border);
+}
+
+html[data-theme="darkroom"] .lp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--dr-text);
+  text-decoration: none;
+}
+
+html[data-theme="darkroom"] .lp-brand-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .lp-nav-links {
+  display: none;
+  gap: 24px;
+  font-size: 0.82rem;
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .lp-nav-links a {
+  text-decoration: none;
+  color: inherit;
+}
+
+html[data-theme="darkroom"] .lp-nav-links a:hover {
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .lp-nav-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+html[data-theme="darkroom"] .lp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 22px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  border-radius: var(--dr-radius);
+  text-decoration: none;
+  border: 1px solid var(--dr-border-strong);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+html[data-theme="darkroom"] .lp-btn-sm {
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 0.76rem;
+}
+
+html[data-theme="darkroom"] .lp-btn-full {
+  width: 100%;
+}
+
+html[data-theme="darkroom"] .lp-btn-amber {
+  background: var(--dr-accent);
+  border-color: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+html[data-theme="darkroom"] .lp-btn-amber:hover {
+  background: var(--dr-accent-hover);
+}
+
+html[data-theme="darkroom"] .lp-btn-ghost {
+  background: transparent;
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .lp-btn-ghost:hover {
+  background: var(--dr-hover);
+}
+
+html[data-theme="darkroom"] .lp-hero {
+  position: relative;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 56px 24px 48px;
+  display: grid;
+  gap: 40px;
+  align-items: center;
+}
+
+html[data-theme="darkroom"] .lp-eyebrow {
+  display: inline-block;
+  font-family: var(--dr-font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dr-accent);
+  margin-bottom: 14px;
+}
+
+html[data-theme="darkroom"] .lp-headline {
+  margin: 0 0 16px;
+  font-size: clamp(2rem, 4.4vw, 3.3rem);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .lp-accent {
+  color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .lp-sub {
+  margin: 0 0 24px;
+  color: var(--dr-muted);
+  font-size: 1rem;
+  line-height: 1.6;
+  max-width: 560px;
+}
+
+html[data-theme="darkroom"] .lp-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+html[data-theme="darkroom"] .lp-format-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+html[data-theme="darkroom"] .lp-format-badges span {
+  font-size: 0.66rem;
+  padding: 3px 8px;
+  border-radius: var(--dr-radius);
+  background: var(--dr-panel);
+  border: 1px solid var(--dr-border);
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .lp-mockup {
+  background: var(--dr-panel);
+  border: 1px solid var(--dr-border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="darkroom"] .mock-topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--dr-border);
+  background: #141518;
+}
+
+html[data-theme="darkroom"] .mock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #2C2E35;
+}
+
+html[data-theme="darkroom"] .mock-title {
+  margin-left: 8px;
+  font-family: var(--dr-font-mono);
+  font-size: 0.68rem;
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .mock-body {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  min-height: 220px;
+}
+
+html[data-theme="darkroom"] .mock-canvas {
+  padding: 14px;
+  background: #111214;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-theme="darkroom"] .mock-photo {
+  position: relative;
+  width: 100%;
+  height: 180px;
+  border-radius: var(--dr-radius);
+  overflow: hidden;
+  background: linear-gradient(180deg, #1E2128 0%, #3A2C2A 62%, #18191C 100%);
+  border: 1px solid var(--dr-border);
+}
+
+html[data-theme="darkroom"] .mock-sun {
+  position: absolute;
+  top: 26%;
+  left: 62%;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #F2F2F0 0%, #E04F33 65%, transparent 100%);
+}
+
+html[data-theme="darkroom"] .mock-hill {
+  position: absolute;
+  bottom: 0;
+  left: -10%;
+  width: 120%;
+  height: 45%;
+  background: #18191C;
+  clip-path: polygon(0 100%, 0 40%, 35% 12%, 70% 52%, 100% 24%, 100% 100%);
+}
+
+html[data-theme="darkroom"] .mock-hill-front {
+  background: #0F1012;
+  height: 30%;
+  clip-path: polygon(0 100%, 0 60%, 25% 32%, 65% 68%, 100% 42%, 100% 100%);
+}
+
+html[data-theme="darkroom"] .mock-pill {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  font-family: var(--dr-font-mono);
+  font-size: 0.62rem;
+  color: #F2F2F0;
+  background: var(--dr-glass);
+  border: 1px solid var(--dr-border);
+  padding: 3px 8px;
+  border-radius: var(--dr-radius);
+}
+
+html[data-theme="darkroom"] .mock-side {
+  padding: 14px;
+  border-left: 1px solid var(--dr-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+html[data-theme="darkroom"] .mock-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  margin-bottom: 6px;
+}
+
+html[data-theme="darkroom"] .mock-ruler {
+  position: relative;
+  height: 2px;
+  background: #2C2E35;
+  margin-bottom: 8px;
+}
+
+html[data-theme="darkroom"] .mock-fill {
+  width: 42%;
+  height: 2px;
+  background: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .mock-thumb {
+  position: absolute;
+  top: -6px;
+  left: 42%;
+  width: 3px;
+  height: 14px;
+  background: var(--dr-accent);
+  border: 1px solid #F2F2F0;
+}
+
+html[data-theme="darkroom"] .mock-tip {
+  font-size: 0.66rem;
+  color: var(--dr-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+html[data-theme="darkroom"] .mock-badge-need {
+  display: inline-block;
+  width: fit-content;
+  font-family: var(--dr-font-mono);
+  font-size: 0.58rem;
+  color: var(--dr-accent);
+  border: 1px solid rgba(224, 79, 51, 0.5);
+  padding: 1px 5px;
+  border-radius: var(--dr-radius);
+}
+
+html[data-theme="darkroom"] .mock-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+html[data-theme="darkroom"] .mock-tiles span {
+  font-size: 0.64rem;
+  text-align: center;
+  padding: 6px 4px;
+  border-radius: var(--dr-radius);
+  background: #111214;
+  border: 1px solid var(--dr-border);
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .mock-tiles span.lit {
+  background: var(--dr-accent-soft);
+  border-color: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+html[data-theme="darkroom"] .mock-chat {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  background: #111214;
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  font-size: 0.66rem;
+  color: var(--dr-muted);
+}
+
+html[data-theme="darkroom"] .mock-send {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--dr-radius);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dr-accent);
+  color: #F2F2F0;
+}
+
+html[data-theme="darkroom"] .lp-section {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 52px 24px;
+}
+
+html[data-theme="darkroom"] .lp-section-alt {
+  border-top: 1px solid var(--dr-border);
+  border-bottom: 1px solid var(--dr-border);
+}
+
+html[data-theme="darkroom"] .lp-section-head h2 {
+  margin: 0 0 28px;
+  font-size: clamp(1.4rem, 2.8vw, 2.1rem);
+  color: var(--dr-text);
+  line-height: 1.2;
+}
+
+html[data-theme="darkroom"] .lp-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+}
+
+html[data-theme="darkroom"] .lp-card,
+html[data-theme="darkroom"] .lp-mini-card,
+html[data-theme="darkroom"] .lp-step,
+html[data-theme="darkroom"] .lp-login-card {
+  background: var(--dr-panel);
+  border: 1px solid var(--dr-border);
+  border-radius: var(--dr-radius);
+  padding: 20px;
+}
+
+html[data-theme="darkroom"] .lp-card h3,
+html[data-theme="darkroom"] .lp-mini-card h3,
+html[data-theme="darkroom"] .lp-step h3,
+html[data-theme="darkroom"] .lp-login-card h2 {
+  margin: 0 0 8px;
+  color: var(--dr-text);
+}
+
+html[data-theme="darkroom"] .lp-card p,
+html[data-theme="darkroom"] .lp-mini-card p,
+html[data-theme="darkroom"] .lp-step p,
+html[data-theme="darkroom"] .lp-login-sub {
+  margin: 0;
+  color: var(--dr-muted);
+  font-size: 0.9rem;
+  line-height: 1.55;
+}
+
+html[data-theme="darkroom"] .lp-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--dr-radius);
+  border: 1px solid var(--dr-border-strong);
+  background: #111214;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 12px;
+  color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .lp-icon-box svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+html[data-theme="darkroom"] .lp-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+html[data-theme="darkroom"] .lp-step-num {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: var(--dr-accent);
+  margin-bottom: 8px;
+}
+
+html[data-theme="darkroom"] .lp-login-card {
+  max-width: 560px;
+  margin: 0 auto;
+  text-align: center;
+  padding: 36px 28px;
+}
+
+html[data-theme="darkroom"] .lp-login-sub {
+  margin-bottom: 22px;
+}
+
+html[data-theme="darkroom"] .lp-footer {
+  border-top: 1px solid var(--dr-border);
+  text-align: center;
+  padding: 20px;
+  font-size: 0.78rem;
+  color: var(--dr-muted);
+}
+
+@media (min-width: 900px) {
+  html[data-theme="darkroom"] .lp-nav-links {
+    display: inline-flex;
+  }
+  html[data-theme="darkroom"] .lp-hero {
+    grid-template-columns: 1.05fr 1fr;
+    padding-top: 72px;
+  }
+}
+
+/* Subtle active pill visibility in desktop & mobile editor */
+@media (max-width: 640px) {
+  html[data-theme="darkroom"] .theme-switch-btn {
+    font-size: 0.56rem;
+    padding: 4px 7px;
+  }
+}
+
+/* ==========================================================================
+   SURFACE MICRO-TEXTURE, EDITORIAL TYPOGRAPHY & DETENT FEEDBACK (DARKROOM)
+   ========================================================================== */
+html[data-theme="darkroom"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0.025;
+  background-image: url("data:image/png;base64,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");
+  background-repeat: repeat;
+  background-size: 128px 128px;
+}
+
+html[data-theme="darkroom"] {
+  --dr-font-ui: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --dr-font-serif: "Instrument Serif", Georgia, serif;
+}
+
+html[data-theme="darkroom"] .drawer-section-title,
+html[data-theme="darkroom"] .brush-label,
+html[data-theme="darkroom"] .slider-label {
+  font-family: "Plus Jakarta Sans", "Inter", sans-serif !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.08em !important;
+  font-size: 0.68rem !important;
+}
+
+html[data-theme="darkroom"] .viewfinder-stage {
+  background: rgba(24, 25, 28, 0.62);
+  border: 1px solid var(--dr-border);
+  border-radius: 6px;
+}
+
+html[data-theme="darkroom"] .viewfinder-stage .empty-eyebrow {
+  color: var(--dr-accent);
+}
+
+html[data-theme="darkroom"] .vf-bracket {
+  border-color: rgba(242, 242, 240, 0.55);
+}
+
+html[data-theme="darkroom"] .film-card {
+  border-radius: 4px;
+  border-color: var(--dr-border-strong);
+  background: #141518;
+}
+
+html[data-theme="darkroom"] .is-slider-dragging .slider-value {
+  color: #E04F33 !important;
+  text-shadow: 0 0 12px rgba(224, 79, 51, 0.4);
+}

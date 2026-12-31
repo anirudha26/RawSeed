@@ -38,6 +38,83 @@
         { k: "highlight_bokeh", label: "Orbs", min: 0, max: 100, step: 1, unit: "" },
       ],
     },
+    starburst: {
+      title: "Starburst",
+      tag: "STAR",
+      defaults: () => ({ enabled: true, intensity: 0, points: 6, length: 48, threshold: 82, angle: 15 }),
+      isActive: (s) => s.enabled && s.intensity >= 0.5,
+      summary: (s) => `${s.points}-pt · Int ${Math.round(s.intensity)} · Len ${Math.round(s.length)}`,
+      chipsKey: "points",
+      chips: [
+        { v: 4, label: "4-Point" },
+        { v: 6, label: "6-Point" },
+        { v: 8, label: "8-Point" },
+      ],
+      sliders: [
+        { k: "intensity", label: "Intensity", min: 0, max: 100, step: 1, unit: "" },
+        { k: "length", label: "Length", min: 10, max: 100, step: 1, unit: "" },
+        { k: "threshold", label: "Threshold", min: 40, max: 99, step: 1, unit: "" },
+        { k: "angle", label: "Angle", min: 0, max: 90, step: 1, unit: "°" },
+      ],
+    },
+    anamorphic_flare: {
+      title: "Anamorphic Flare",
+      tag: "FLARE",
+      defaults: () => ({ enabled: true, intensity: 0, stretch: 62, threshold: 78, angle: 0, tint: "blue" }),
+      isActive: (s) => s.enabled && s.intensity >= 0.5,
+      summary: (s) => `${s.tint} · Int ${Math.round(s.intensity)} · Str ${Math.round(s.stretch)}`,
+      chipsKey: "tint",
+      chips: [
+        { v: "blue", label: "Cinema Blue" },
+        { v: "amber", label: "Golden Amber" },
+        { v: "neutral", label: "Silver White" },
+      ],
+      sliders: [
+        { k: "intensity", label: "Intensity", min: 0, max: 100, step: 1, unit: "" },
+        { k: "stretch", label: "Streak", min: 10, max: 100, step: 1, unit: "" },
+        { k: "threshold", label: "Threshold", min: 40, max: 99, step: 1, unit: "" },
+        { k: "angle", label: "Angle", min: -35, max: 35, step: 1, unit: "°" },
+      ],
+    },
+    tilt_shift: {
+      title: "Tilt-Shift Miniature",
+      tag: "TILT",
+      defaults: () => ({ enabled: true, blur: 0, position: 52, band: 22, feather: 45, angle: 0, miniature_pop: 0 }),
+      isActive: (s) => s.enabled && (s.blur >= 0.5 || s.miniature_pop >= 0.5),
+      summary: (s) => `Blur ${Math.round(s.blur)} · Band ${Math.round(s.band)}% · Pop ${Math.round(s.miniature_pop)}`,
+      sliders: [
+        { k: "blur", label: "Blur", min: 0, max: 100, step: 1, unit: "" },
+        { k: "position", label: "Focus Y", min: 10, max: 90, step: 1, unit: "%" },
+        { k: "band", label: "Band Width", min: 5, max: 55, step: 1, unit: "%" },
+        { k: "feather", label: "Feather", min: 8, max: 100, step: 1, unit: "%" },
+        { k: "angle", label: "Angle", min: -45, max: 45, step: 1, unit: "°" },
+        { k: "miniature_pop", label: "Toy Pop", min: 0, max: 100, step: 1, unit: "" },
+      ],
+    },
+    palette_frame: {
+      title: "Palette Frame",
+      tag: "PALETTE",
+      defaults: () => ({ enabled: true, style: "none", width: 5, swatches: 5, show_hex: 1, caption: 0 }),
+      isActive: (s) => s.enabled && s.style !== "none" && s.width >= 0.5,
+      summary: (s) => `${s.style} · ${s.swatches} swatches${s.show_hex ? " · hex" : ""}`,
+      chipsKey: "style",
+      chips: [
+        { v: "none", label: "None" },
+        { v: "white", label: "Paper White" },
+        { v: "black", label: "Sumi Black" },
+      ],
+      secondaryChipsKey: "swatches",
+      secondaryChips: [
+        { v: 3, label: "3 Colors" },
+        { v: 5, label: "5 Colors" },
+        { v: 6, label: "6 Colors" },
+      ],
+      sliders: [
+        { k: "width", label: "Border", min: 1, max: 18, step: 0.5, unit: "%" },
+        { k: "show_hex", label: "Hex Codes", min: 0, max: 1, step: 1, unit: "", toggle: true },
+        { k: "caption", label: "EXIF Cap", min: 0, max: 1, step: 1, unit: "", toggle: true },
+      ],
+    },
     bloom: {
       title: "Bloom",
       tag: "OPTIC",
@@ -410,7 +487,9 @@
       lbl.textContent = sl.label;
       const valEl = document.createElement("span");
       valEl.className = "slider-value";
-      const fmtVal = (v) => `${v > 0 && sl.min < 0 ? "+" : ""}${Math.round(v)}${sl.unit}`;
+      const fmtVal = (v) => sl.toggle
+        ? (v >= 0.5 ? "ON" : "OFF")
+        : `${v > 0 && sl.min < 0 ? "+" : ""}${sl.step < 1 ? Number(v).toFixed(1) : Math.round(v)}${sl.unit}`;
       valEl.textContent = fmtVal(s[sl.k]);
       row.append(lbl, valEl);
 
@@ -1134,6 +1213,24 @@
         if (key === "text_overlay") return activeTextCount() > 0;
         if (key === "signature") return isSignatureActive();
         return Boolean(TOOL_DEFS[key] && TOOL_DEFS[key].isActive(state[key]));
+      },
+      getSnapshot: () => JSON.parse(JSON.stringify({ state, textItems, sigState })),
+      applySnapshot: (snap) => {
+        if (!snap) return;
+        if (snap.state) {
+          Object.keys(TOOL_DEFS).forEach((k) => {
+            if (snap.state[k]) state[k] = JSON.parse(JSON.stringify(snap.state[k]));
+          });
+        }
+        if (Array.isArray(snap.textItems)) textItems = JSON.parse(JSON.stringify(snap.textItems));
+        if (snap.sigState) sigState = JSON.parse(JSON.stringify(snap.sigState));
+        const activeCat = B?.getActiveCategory?.() || "";
+        if (activeCat === "text_overlay") { renderTextPanel(); renderTextDragHandles(); }
+        else if (activeCat === "signature") { renderSignaturePanel(); renderSignatureHandle(); }
+        else if (TOOL_DEFS[activeCat]) {
+          renderStandardToolPanel(activeCat);
+          if (activeCat === "bokeh") renderBokehReticle();
+        }
       },
     };
   }

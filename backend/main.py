@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -15,7 +17,9 @@ from starlette.concurrency import run_in_threadpool
 from backend.ai_assistant import (
     MODEL_NAME as AI_MODEL_NAME,
     AiNotConfiguredError,
+    AiRateLimitError,
     AiRequestError,
+    check_server_ai_rate_limit,
     get_api_key,
     suggest_edits,
     suggest_enhancement_options,
@@ -30,16 +34,18 @@ from backend.image_engine import (
     decode_mask_png,
     decode_raw_sensor_and_cache,
     export_full_resolution,
+    generate_contact_sheet,
     get_libraw_version,
     masks,
     overlays,
+    process_batch_to_zip,
     render_ai_preview_jpegs,
     render_preview,
     validate_extension,
     validate_overlay_extension,
 )
-from backend.meter_advisor import analyze_image_meters
 from backend.tools import TOOL_REGISTRY, serialize_registry
+from backend.tools.lut3d import LutError, delete_lut, list_luts, save_cube_lut
 from backend.tools.signature import (
     SignatureError,
     delete_signature,
@@ -70,6 +76,9 @@ class MaskLayer(BaseModel):
     mask_id: str = Field(..., min_length=1, max_length=64)
     enabled: bool = True
     feather: float = Field(0.0, ge=0.0, le=100.0)
+    luma_min: float = Field(0.0, ge=0.0, le=1.0)
+    luma_max: float = Field(1.0, ge=0.0, le=1.0)
+    luma_feather: float = Field(0.15, ge=0.0, le=0.5)
     edits: list[EditStep] = Field(default_factory=list)
 
 
@@ -125,6 +134,7 @@ class ExportRequest(BaseModel):
     double_exposure_layers: list[DoubleExposureLayer] = Field(default_factory=list)
     extra_layers: dict = Field(default_factory=dict)
     format: Literal["jpeg", "tiff"] = "jpeg"
+    preset: Literal["full", "ig_portrait", "story_9x16", "web_2mb", "print_300dpi"] = "full"
 
 
 class AiEditRequest(BaseModel):
@@ -150,7 +160,29 @@ class SuggestOptionsRequest(BaseModel):
     current_values: dict[str, float] = Field(default_factory=dict)
 
 
-app = FastAPI(title="RawSeed", version="1.0.0")
+EXPORT_SEMAPHORE: asyncio.Semaphore | None = None
+_export_active = 0
+_export_waiting = 0
+
+
+def _get_export_semaphore() -> asyncio.Semaphore:
+    global EXPORT_SEMAPHORE
+    if EXPORT_SEMAPHORE is None:
+        EXPORT_SEMAPHORE = asyncio.Semaphore(1)
+    return EXPORT_SEMAPHORE
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    global EXPORT_SEMAPHORE
+    EXPORT_SEMAPHORE = asyncio.Semaphore(1)
+    try:
+        yield
+    finally:
+        cache.clear_all()
+
+
+app = FastAPI(title="RawSeed", version="1.0.0", lifespan=_lifespan)
 
 
 @app.get("/")
@@ -167,7 +199,7 @@ def serve_editor() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    """Service health check, LibRaw version, and AI configuration status."""
+    """Service health check, LibRaw version, cache stats, and AI configuration status."""
     return {
         "status": "ok",
         "libraw_version": get_libraw_version(),
@@ -175,6 +207,18 @@ def health() -> dict:
         "ai_configured": bool(get_api_key()),
         "ai_model": AI_MODEL_NAME,
         "tool_count": len(TOOL_REGISTRY),
+        "cache": cache.stats(),
+    }
+
+
+@app.get("/api/queue-status")
+def queue_status() -> dict:
+    """Expose live export semaphore contention and bounded cache telemetry."""
+    return {
+        "busy": _export_active > 0 or _export_waiting > 0,
+        "active": _export_active,
+        "waiting": _export_waiting,
+        "cache": cache.stats(),
     }
 
 
@@ -185,9 +229,10 @@ def list_tools() -> dict:
 
 
 @app.post("/api/upload")
-async def upload_image(file: UploadFile = File(...)) -> dict:
-    """Accept a RAW or JPEG upload, cache 16-bit image, and return preview metadata."""
+async def upload_image(request: Request, file: UploadFile = File(...)) -> dict:
+    """Accept a RAW or JPEG upload, memmap-cache uint16 buffer, and return preview metadata."""
     filename = file.filename or ""
+    session_id = request.headers.get("X-Session-ID") or "default"
     try:
         validate_extension(filename)
     except UnsupportedFormatError as exc:
@@ -202,7 +247,7 @@ async def upload_image(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
     try:
-        cached = await run_in_threadpool(decode_and_cache, filename, data)
+        cached = await run_in_threadpool(decode_and_cache, filename, data, session_id)
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except RawSensorParamsRequiredError as exc:
@@ -223,6 +268,7 @@ async def upload_image(file: UploadFile = File(...)) -> dict:
 
 @app.post("/api/upload-raw-sensor")
 async def upload_raw_sensor(
+    request: Request,
     file: UploadFile = File(...),
     width: int = Form(...),
     height: int = Form(...),
@@ -232,6 +278,7 @@ async def upload_raw_sensor(
 ) -> dict:
     """Decode a headerless raw sensor dump using user-supplied geometry & Bayer layout."""
     filename = file.filename or "sensor.raw"
+    session_id = request.headers.get("X-Session-ID") or "default"
     try:
         data = await file.read()
     finally:
@@ -250,6 +297,7 @@ async def upload_raw_sensor(
             bit_depth=bit_depth,
             endianness=endianness,
             bayer_pattern=bayer_pattern,
+            session_id=session_id,
         )
     except ImageDecodeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -277,22 +325,6 @@ def get_info(image_id: str) -> dict:
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
     return cached.to_metadata()
-
-
-@app.get("/api/analyze/{image_id}")
-async def analyze_meters(image_id: str) -> dict:
-    """Pure-math per-slider meter suggestions & Canon R50 learner guidance."""
-    cached = cache.get(image_id)
-    if cached is None:
-        raise HTTPException(status_code=404, detail="Image not found or replaced.")
-    is_raw = cached.format.upper() not in ("JPG", "JPEG", "PNG", "WEBP")
-    return await run_in_threadpool(
-        analyze_image_meters,
-        cached.preview_base,
-        filename=cached.filename,
-        exif_caption=cached.exif_caption,
-        is_raw=is_raw,
-    )
 
 
 @app.post("/api/masks")
@@ -440,6 +472,30 @@ def remove_signature(sig_id: str) -> dict:
     return {"deleted": True, "id": sig_id}
 
 
+@app.get("/api/luts")
+def get_luts() -> dict:
+    """List saved .CUBE 3D LUTs from local luts/."""
+    return {"luts": list_luts()}
+
+
+@app.post("/api/luts")
+async def upload_lut(file: UploadFile = File(...)) -> dict:
+    """Upload, parse, validate, and save a .CUBE 3D LUT locally."""
+    raw = await file.read()
+    try:
+        return await run_in_threadpool(save_cube_lut, raw, file.filename or "look.cube")
+    except LutError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/luts/{lut_id}")
+def remove_lut(lut_id: str) -> dict:
+    """Delete a saved .CUBE 3D LUT."""
+    if not delete_lut(lut_id):
+        raise HTTPException(status_code=404, detail="LUT not found.")
+    return {"deleted": True, "id": lut_id}
+
+
 @app.post("/api/render")
 async def render_image(req: RenderRequest) -> Response:
     """Render global edits, heal, masks, double exposures, and film/grain."""
@@ -483,22 +539,34 @@ async def export_image(req: ExportRequest) -> Response:
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
 
+    global _export_active, _export_waiting
     edits_payload = [step.model_dump() for step in req.edits]
     masks_payload = [layer.model_dump() for layer in req.mask_layers]
     heals_payload = [layer.model_dump() for layer in req.heal_layers]
     de_payload = [layer.model_dump() for layer in req.double_exposure_layers]
+    sem = _get_export_semaphore()
+    was_queued = sem.locked() or _export_active > 0
+    _export_waiting += 1
     try:
-        data, media_type, out_name, out_w, out_h, export_ms = await run_in_threadpool(
-            export_full_resolution,
-            cached,
-            edits_payload,
-            req.format,
-            masks_payload,
-            heals_payload,
-            de_payload,
-            req.extra_layers,
-        )
+        async with sem:
+            _export_waiting = max(0, _export_waiting - 1)
+            _export_active += 1
+            try:
+                data, media_type, out_name, out_w, out_h, export_ms, prov_sha = await run_in_threadpool(
+                    export_full_resolution,
+                    cached,
+                    edits_payload,
+                    req.format,
+                    masks_payload,
+                    heals_payload,
+                    de_payload,
+                    req.extra_layers,
+                    req.preset,
+                )
+            finally:
+                _export_active = max(0, _export_active - 1)
     except Exception as exc:
+        _export_waiting = max(0, _export_waiting - 1)
         raise HTTPException(status_code=500, detail=f"Export failed: {exc}") from exc
 
     safe_ascii = out_name.encode("ascii", errors="ignore").decode("ascii") or (
@@ -514,16 +582,135 @@ async def export_image(req: ExportRequest) -> Response:
                 f"filename*=UTF-8''{quote(out_name)}"
             ),
             "X-Export-Ms": str(export_ms),
+            "X-Export-Queued": "1" if was_queued else "0",
             "X-Output-Width": str(out_w),
             "X-Output-Height": str(out_h),
+            "X-RawSeed-Provenance-SHA256": prov_sha,
+        },
+    )
+
+
+@app.post("/api/batch-export")
+async def batch_export(
+    files: list[UploadFile] = File(...),
+    edits_json: str = Form("[]"),
+    extra_layers_json: str = Form("{}"),
+    format: str = Form("jpeg"),
+    preset: str = Form("full"),
+) -> Response:
+    """Apply the current edit recipe & watermark across up to 25 photos into one .ZIP."""
+    import json
+
+    try:
+        edits_payload = json.loads(edits_json) if edits_json else []
+        extra_payload = json.loads(extra_layers_json) if extra_layers_json else {}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid edit payload: {exc}") from exc
+
+    loaded: list[tuple[str, bytes]] = []
+    for f in files:
+        try:
+            loaded.append((f.filename or "photo.jpg", await f.read()))
+        finally:
+            await f.close()
+
+    global _export_active, _export_waiting
+    sem = _get_export_semaphore()
+    was_queued = sem.locked() or _export_active > 0
+    _export_waiting += 1
+    try:
+        async with sem:
+            _export_waiting = max(0, _export_waiting - 1)
+            _export_active += 1
+            try:
+                zip_bytes, count, errs = await run_in_threadpool(
+                    process_batch_to_zip,
+                    loaded,
+                    edits_payload,
+                    extra_payload,
+                    format,
+                    preset,
+                )
+            finally:
+                _export_active = max(0, _export_active - 1)
+    except ImageDecodeError as exc:
+        _export_waiting = max(0, _export_waiting - 1)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="rawseed_batch.zip"',
+            "X-Batch-Count": str(count),
+            "X-Batch-Errors": str(len(errs)),
+            "X-Export-Queued": "1" if was_queued else "0",
+        },
+    )
+
+
+@app.post("/api/contact-sheet")
+async def contact_sheet(
+    files: list[UploadFile] = File(...),
+    layout: str = Form("3x2"),
+    theme: str = Form("paper"),
+    captions: str = Form("true"),
+    title: str = Form("RAWSEED CONTACT SHEET"),
+) -> Response:
+    """Arrange up to 12 RAW/JPEG photos into a monochrome-framed contact sheet JPEG."""
+    loaded: list[tuple[str, bytes]] = []
+    for f in files:
+        try:
+            loaded.append((f.filename or "photo.jpg", await f.read()))
+        finally:
+            await f.close()
+
+    global _export_active, _export_waiting
+    show_cap = captions.strip().lower() not in ("0", "false", "no", "off")
+    sem = _get_export_semaphore()
+    was_queued = sem.locked() or _export_active > 0
+    _export_waiting += 1
+    try:
+        async with sem:
+            _export_waiting = max(0, _export_waiting - 1)
+            _export_active += 1
+            try:
+                jpg_bytes = await run_in_threadpool(
+                    generate_contact_sheet,
+                    loaded,
+                    layout,
+                    theme,
+                    show_cap,
+                    title,
+                )
+            finally:
+                _export_active = max(0, _export_active - 1)
+    except ImageDecodeError as exc:
+        _export_waiting = max(0, _export_waiting - 1)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return Response(
+        content=jpg_bytes,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": 'attachment; filename="rawseed_contact_sheet.jpg"',
+            "X-Export-Queued": "1" if was_queued else "0",
         },
     )
 
 
 @app.post("/api/ai-edit")
-async def ai_edit(req: AiEditRequest) -> dict:
+async def ai_edit(request: Request, req: AiEditRequest) -> dict:
     """Translate a plain-English edit request into structured slider changes via Gemini."""
     prompt = req.prompt.strip()
+    byok_key = (request.headers.get("X-Gemini-Key") or "").strip() or None
+    if not byok_key:
+        try:
+            check_server_ai_rate_limit(request.client.host if request.client else "unknown")
+        except AiRateLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
     if not prompt:
         raise HTTPException(status_code=400, detail="Please enter an edit instruction.")
 
@@ -558,6 +745,7 @@ async def ai_edit(req: AiEditRequest) -> dict:
             req.current_values,
             overlay_jpeg,
             is_masked,
+            byok_key,
         )
     except AiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -568,8 +756,14 @@ async def ai_edit(req: AiEditRequest) -> dict:
 
 
 @app.post("/api/suggest-options")
-async def suggest_options(req: SuggestOptionsRequest) -> dict:
+async def suggest_options(request: Request, req: SuggestOptionsRequest) -> dict:
     """Ask Gemini photography mentor for a 2-line diagnosis + 3 enhancement options."""
+    byok_key = (request.headers.get("X-Gemini-Key") or "").strip() or None
+    if not byok_key:
+        try:
+            check_server_ai_rate_limit(request.client.host if request.client else "unknown")
+        except AiRateLimitError as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
     cached = cache.get(req.image_id)
     if cached is None:
         raise HTTPException(status_code=404, detail="Image not found or replaced.")
@@ -589,7 +783,7 @@ async def suggest_options(req: SuggestOptionsRequest) -> dict:
             extra_layers=req.extra_layers,
         )
         result = await run_in_threadpool(
-            suggest_enhancement_options, clean_jpeg, req.current_values
+            suggest_enhancement_options, clean_jpeg, req.current_values, byok_key
         )
     except AiNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

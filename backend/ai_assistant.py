@@ -1,4 +1,4 @@
-"""Gemini 3.8 Flash structured-JSON edit assistant & mentor (registry-driven).
+"""Gemini structured-JSON edit assistant & mentor (registry-driven, auto-failover).
 
 Strict rule: Gemini never modifies pixels directly. All available sliders,
 ranges, hints, clamping, and badge formatting come from backend.tools.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -29,7 +30,103 @@ ENV_PATH = PROJECT_ROOT / ".env"
 
 load_dotenv(ENV_PATH, override=False)
 
-MODEL_NAME = "gemini-3.8-flash"
+MODEL_NAME = "gemini-3.5-flash-lite"
+MODEL_FALLBACKS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.8-flash",
+)
+REQUEST_TIMEOUT_MS = 15000
+
+# Error substrings that should fail fast instead of trying backup models.
+_AUTH_ERROR_HINTS = (
+    "api_key_invalid",
+    "api key not valid",
+    "permission_denied",
+    "unauthenticated",
+    "401 ",
+    "403 ",
+)
+
+
+def _friendly_ai_error(exc: Exception) -> str:
+    """Turn raw Gemini SDK/HTTP exceptions into short, easy-to-understand messages."""
+    msg = str(exc or "").lower()
+    if any(tok in msg for tok in _AUTH_ERROR_HINTS):
+        return "Gemini couldn't verify your API key. Please check GEMINI_API_KEY in .env."
+    if any(tok in msg for tok in ("429", "resource_exhausted", "quota", "rate limit")):
+        return "Gemini is busy (rate limit reached). Please wait about 30 seconds and try again."
+    if any(
+        tok in msg
+        for tok in (
+            "503",
+            "unavailable",
+            "overloaded",
+            "high demand",
+            "500",
+            "502",
+            "504",
+            "deadline",
+            "timeout",
+            "timed out",
+        )
+    ):
+        return "Gemini is busy right now. Please wait a few seconds and try again."
+    if any(tok in msg for tok in ("connect", "network", "name resolution", "getaddrinfo", "dns", "ssl")):
+        return "Could not reach Gemini. Please check your internet connection and try again."
+    return "Gemini is temporarily busy or unavailable. Please try again in a moment."
+
+
+def _is_auth_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    return any(tok in msg for tok in _AUTH_ERROR_HINTS)
+
+
+def _call_with_fallback(
+    *,
+    api_key: str,
+    contents: list[Any],
+    system_instruction: str,
+    schema: type[BaseModel],
+    temperature: float,
+) -> tuple[Any, str]:
+    """Call Gemini across MODEL_FALLBACKS so busy/503 spikes seamlessly fail over."""
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+    )
+    last_exc: Exception | None = None
+
+    for idx, model_name in enumerate(MODEL_FALLBACKS):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                    temperature=temperature,
+                ),
+            )
+            raw_text = (response.text or "").strip()
+            if not raw_text:
+                raise ValueError("Empty response from Gemini.")
+            return schema.model_validate_json(raw_text), model_name
+        except Exception as exc:
+            last_exc = exc
+            if _is_auth_error(exc):
+                raise AiRequestError(_friendly_ai_error(exc)) from exc
+            # Brief pause before trying the next fallback model on busy/503/429 spikes.
+            if idx < len(MODEL_FALLBACKS) - 1:
+                time.sleep(0.35)
+
+    assert last_exc is not None
+    raise AiRequestError(_friendly_ai_error(last_exc)) from last_exc
 
 # Dynamically constructed Literal type synced with backend/tools/ plugins.
 SliderName = Literal.__getitem__(AI_ALLOWED_KEYS)  # type: ignore[misc]
@@ -147,6 +244,32 @@ class AiNotConfiguredError(RuntimeError):
 
 class AiRequestError(RuntimeError):
     """Raised when the Gemini API call or structured response parsing fails."""
+
+
+class AiRateLimitError(RuntimeError):
+    """Raised when the per-IP hourly free quota for the server's .env key is reached."""
+
+
+SERVER_AI_HOURLY_LIMIT = max(1, int(os.getenv("AI_HOURLY_LIMIT", "30") or "30"))
+_ip_hits_lock = threading.Lock()
+_ip_hits: dict[str, list[float]] = {}
+
+
+def check_server_ai_rate_limit(client_ip: str | None) -> None:
+    """Enforce a lightweight sliding 1-hour per-IP limit on the server's .env API key."""
+    key = (client_ip or "unknown").strip() or "unknown"
+    now = time.monotonic()
+    cutoff = now - 3600.0
+    with _ip_hits_lock:
+        recent = [ts for ts in _ip_hits.get(key, ()) if ts > cutoff]
+        if len(recent) >= SERVER_AI_HOURLY_LIMIT:
+            _ip_hits[key] = recent
+            raise AiRateLimitError(
+                f"Hourly free AI limit reached ({SERVER_AI_HOURLY_LIMIT}/hr). "
+                "Wait a bit or set your own X-Gemini-Key."
+            )
+        recent.append(now)
+        _ip_hits[key] = recent
 
 
 def get_api_key() -> str | None:
@@ -283,16 +406,17 @@ def suggest_edits(
     current_values: dict[str, float],
     mask_overlay_jpeg: bytes | None = None,
     is_masked: bool = False,
+    api_key_override: str | None = None,
 ) -> dict[str, Any]:
-    """Call Gemini 3.8 Flash with structured JSON output and return sanitized edits."""
-    api_key = get_api_key()
+    """Call Gemini with structured JSON output + failover and return sanitized edits."""
+    override = (api_key_override or "").strip()
+    api_key = override if override else get_api_key()
     if not api_key:
         raise AiNotConfiguredError(
             "GEMINI_API_KEY is not set in .env. Copy .env.example to .env and add your key."
         )
 
     try:
-        from google import genai
         from google.genai import types
     except ImportError as exc:
         raise AiRequestError("google-genai package is not installed.") from exc
@@ -305,46 +429,35 @@ def suggest_edits(
     contents.append(user_message)
 
     start = time.perf_counter()
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=MASK_SYSTEM_INSTRUCTION if use_mask else SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=AiEditResponse,
-                temperature=0.1,
-            ),
-        )
-        raw_text = (response.text or "").strip()
-        if not raw_text:
-            raise AiRequestError("Gemini returned an empty response.")
-        parsed = AiEditResponse.model_validate_json(raw_text)
-    except AiRequestError:
-        raise
-    except Exception as exc:
-        raise AiRequestError(f"Gemini request failed: {exc}") from exc
+    parsed, used_model = _call_with_fallback(
+        api_key=api_key,
+        contents=contents,
+        system_instruction=MASK_SYSTEM_INSTRUCTION if use_mask else SYSTEM_INSTRUCTION,
+        schema=AiEditResponse,
+        temperature=0.1,
+    )
 
     sanitized = sanitize_ai_response(parsed, current_values, allow_geometry=not use_mask)
     sanitized["masked"] = use_mask
-    sanitized["model"] = MODEL_NAME
+    sanitized["model"] = used_model
     sanitized["latency_ms"] = int(round((time.perf_counter() - start) * 1000))
     return sanitized
 
 
 def suggest_enhancement_options(
-    preview_jpeg: bytes, current_values: dict[str, float]
+    preview_jpeg: bytes,
+    current_values: dict[str, float],
+    api_key_override: str | None = None,
 ) -> dict[str, Any]:
-    """Call Gemini 3.8 Flash as a photography mentor returning diagnosis + 3 options."""
-    api_key = get_api_key()
+    """Call Gemini as a photography mentor returning diagnosis + 3 options."""
+    override = (api_key_override or "").strip()
+    api_key = override if override else get_api_key()
     if not api_key:
         raise AiNotConfiguredError(
             "GEMINI_API_KEY is not set in .env. Copy .env.example to .env and add your key."
         )
 
     try:
-        from google import genai
         from google.genai import types
     except ImportError as exc:
         raise AiRequestError("google-genai package is not installed.") from exc
@@ -361,31 +474,18 @@ def suggest_enhancement_options(
     user_message = "\n".join(lines)
 
     start = time.perf_counter()
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=[
-                types.Part.from_bytes(data=preview_jpeg, mime_type="image/jpeg"),
-                user_message,
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=MENTOR_SYSTEM_INSTRUCTION,
-                response_mime_type="application/json",
-                response_schema=SuggestEnhancementsResponse,
-                temperature=0.4,
-            ),
-        )
-        raw_text = (response.text or "").strip()
-        if not raw_text:
-            raise AiRequestError("Gemini returned an empty suggestions response.")
-        parsed = SuggestEnhancementsResponse.model_validate_json(raw_text)
-    except AiRequestError:
-        raise
-    except Exception as exc:
-        raise AiRequestError(f"Gemini suggestions failed: {exc}") from exc
+    parsed, used_model = _call_with_fallback(
+        api_key=api_key,
+        contents=[
+            types.Part.from_bytes(data=preview_jpeg, mime_type="image/jpeg"),
+            user_message,
+        ],
+        system_instruction=MENTOR_SYSTEM_INSTRUCTION,
+        schema=SuggestEnhancementsResponse,
+        temperature=0.4,
+    )
 
     sanitized = sanitize_suggestions_response(parsed, current_values)
-    sanitized["model"] = MODEL_NAME
+    sanitized["model"] = used_model
     sanitized["latency_ms"] = int(round((time.perf_counter() - start) * 1000))
     return sanitized

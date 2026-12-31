@@ -1,12 +1,28 @@
-// RawSeed auto-updating service worker.
-// Uses network-first so every update pushed on the laptop immediately updates
-// the installed mobile app without requiring a reinstall.
-const CACHE_NAME = "rawseed-shell-v1";
+// RawSeed auto-updating service worker (v3).
+// Network-first for HTML, CSS, and JS assets so desktop & mobile PWAs always get
+// the latest updates without requiring a reinstall. Never caches /api/* calls.
+const CACHE_NAME = "rawseed-v3";
 const SHELL_ASSETS = [
   "/",
+  "/editor",
+  "/landing.html",
+  "/landing.css",
+  "/landing_showcase.js",
   "/index.html",
   "/styles.css",
+  "/darkroom_theme.css",
+  "/manga_theme.css",
+  "/vault.js",
   "/app.js",
+  "/pro_tools.js",
+  "/style_tools.js",
+  "/presets_lut.js",
+  "/histogram.js",
+  "/zoom_pan.js",
+  "/batch_modal.js",
+  "/studio_modal.js",
+  "/manga_ui.js",
+  "/theme_switcher.js",
   "/manifest.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
@@ -35,19 +51,42 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  // Never cache API calls (uploads, renders, masks, AI, exports).
   if (url.pathname.startsWith("/api/")) return;
 
-  // Network-first: always pull latest code from the laptop server when online.
+  const isCodeAsset =
+    req.mode === "navigate" ||
+    url.pathname === "/" ||
+    url.pathname === "/editor" ||
+    /\.(html|css|js)$/i.test(url.pathname);
+
+  if (isCodeAsset) {
+    // Network-first for HTML/CSS/JS so updates appear immediately online.
+    event.respondWith(
+      fetch(req, { cache: "no-cache" })
+        .then((resp) => {
+          if (resp && resp.ok && url.origin === self.location.origin) {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return resp;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Static icons/manifest: cache-first with background refresh fallback.
   event.respondWith(
-    fetch(req)
-      .then((resp) => {
-        if (resp && resp.ok && url.origin === self.location.origin) {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
-        }
-        return resp;
-      })
-      .catch(() => caches.match(req))
+    caches.match(req).then(
+      (cached) =>
+        cached ||
+        fetch(req).then((resp) => {
+          if (resp && resp.ok && url.origin === self.location.origin) {
+            const clone = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return resp;
+        })
+    )
   );
 });

@@ -18,12 +18,17 @@
     { label: "Healing Brush", group: "fix", cat: "heal", kw: "inpaint dust spot blemish wire telea" },
     { label: "Brush Mask", group: "fix", cat: "brush", kw: "paint mask feather eraser local" },
     { label: "Grainy Film", group: "style", cat: "film", kw: "film preset grain analog vintage cinema bw" },
+    { label: "Presets & LUTs", group: "style", cat: "lut3d", kw: "preset save custom cube 3d lut import grade" },
     { label: "Double Exposure", group: "style", cat: "blend", kw: "overlay blend screen add multiply" },
     { label: "Vignette", group: "style", cat: "detail", tool: "vignette", kw: "edges darken border" },
     { label: "Frames", group: "style", cat: "frames", kw: "border white black gallery exif caption" },
     // Layer 9: Optical & Creative STYLE Tools
     { label: "Bokeh (Portrait)", group: "style", cat: "bokeh", kw: "portrait depth of field blur f1.4 lens aperture orbs background" },
     { label: "Bloom", group: "style", cat: "bloom", kw: "glow highlight soft screen mist optical" },
+    { label: "Starburst", group: "style", cat: "starburst", kw: "sunburst diffraction star rays lights 6 point 8 point" },
+    { label: "Anamorphic Flare", group: "style", cat: "anamorphic_flare", kw: "cinema streak horizontal blue amber sci-fi lens flare" },
+    { label: "Tilt-Shift", group: "style", cat: "tilt_shift", kw: "miniature diorama fake toy focus band blur plane aerial" },
+    { label: "Palette Frame", group: "style", cat: "palette_frame", kw: "color swatch hex pantone dominant gallery border exif" },
     { label: "Halation", group: "style", cat: "halation", kw: "red orange analog film edge glow" },
     { label: "Chromatic Aberration", group: "style", cat: "chromatic_aberration", kw: "lens fringe red cyan blue yellow shift" },
     { label: "Glamour Glow", group: "style", cat: "glamour_glow", kw: "dreamy diffuse warm soft skin" },
@@ -96,13 +101,17 @@
     if (window.RawSeedStyle?.buildExtraLayers) {
       Object.assign(out, window.RawSeedStyle.buildExtraLayers());
     }
+    if (window.RawSeedLuts?.buildExtra) {
+      Object.assign(out, window.RawSeedLuts.buildExtra());
+    }
     return out;
   }
 
   function countActiveSteps() {
     const base = [isCurvesActive(), isHslActive(), isGradeActive(), isSelectiveActive(), isPerspectiveActive(), isFramesActive()].filter(Boolean).length;
     const extra = window.RawSeedStyle?.countActiveSteps ? window.RawSeedStyle.countActiveSteps() : 0;
-    return base + extra;
+    const lutN = window.RawSeedLuts?.isActive?.() ? 1 : 0;
+    return base + extra + lutN;
   }
 
   // ---- Searchable Drawer ----
@@ -121,6 +130,7 @@
     if (item.cat === "perspective") return isPerspectiveActive();
     if (item.cat === "frames") return isFramesActive();
     if (window.RawSeedStyle?.isToolActive && window.RawSeedStyle.isToolActive(item.cat)) return true;
+    if (item.cat === "lut3d" && window.RawSeedLuts?.isActive?.()) return true;
     if (item.tool) return B.isToolModified(item.tool);
     return false;
   }
@@ -142,12 +152,17 @@
     selective: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
     heal: '<rect x="3" y="9" width="18" height="6" rx="3" transform="rotate(-45 12 12)"/><circle cx="10" cy="10" r="0.9"/><circle cx="14" cy="14" r="0.9"/>',
     brush: '<path d="m14.5 3.5 6 6L9 21H3v-6L14.5 3.5ZM12 6l6 6"/>',
+    lut3d: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 4 7.5M12 12l8-4.5M12 12v9"/>',
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/>',
     blend: '<circle cx="9.5" cy="12" r="5.5"/><circle cx="14.5" cy="12" r="5.5"/>',
     vignette: '<rect x="3" y="5" width="18" height="14" rx="3"/><ellipse cx="12" cy="12" rx="6" ry="4"/>',
     frames: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><rect x="6.5" y="7.5" width="11" height="7.5"/>',
     bokeh: '<circle cx="12" cy="12" r="4"/><circle cx="6.5" cy="7.5" r="2.2"/><circle cx="17.5" cy="8.5" r="1.8"/><circle cx="16.5" cy="16.5" r="2.5"/><circle cx="7" cy="16" r="1.6"/>',
     bloom: '<circle cx="12" cy="12" r="3.5"/><circle cx="12" cy="12" r="7" stroke-dasharray="2 2.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+    starburst: '<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1"/><circle cx="12" cy="12" r="2.2" fill="currentColor"/>',
+    anamorphic_flare: '<line x1="1" y1="12" x2="23" y2="12"/><circle cx="12" cy="12" r="3"/><path d="M12 5v2m0 10v2M6 12h12"/>',
+    tilt_shift: '<rect x="3" y="4" width="18" height="16"/><line x1="3" y1="9" x2="21" y2="9" stroke-dasharray="2 2"/><line x1="3" y1="15" x2="21" y2="15" stroke-dasharray="2 2"/><line x1="3" y1="12" x2="21" y2="12"/>',
+    palette_frame: '<rect x="3" y="3" width="18" height="12"/><rect x="3" y="17" width="4" height="4"/><rect x="8" y="17" width="4" height="4"/><rect x="13" y="17" width="4" height="4"/><rect x="18" y="17" width="3" height="4"/>',
     halation: '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v2m8 8h2M12 20v2M2 12h2"/>',
     chromatic_aberration: '<circle cx="10" cy="12" r="5"/><circle cx="14" cy="12" r="5" stroke-dasharray="2.5 2"/>',
     glamour_glow: '<path d="M12 3l1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6Z"/><circle cx="18" cy="17" r="1.5"/><circle cx="6" cy="17.5" r="1.1"/>',
@@ -827,6 +842,9 @@
     if (window.RawSeedStyle?.renderEditCards) {
       window.RawSeedStyle.renderEditCards(container, appendProCard);
     }
+    if (window.RawSeedLuts?.renderEditCard) {
+      window.RawSeedLuts.renderEditCard(container, appendProCard);
+    }
   }
 
   function resetAll() {
@@ -839,6 +857,7 @@
     activePinId = null;
     renderPinsUI();
     if (window.RawSeedStyle?.resetAll) window.RawSeedStyle.resetAll();
+    if (window.RawSeedLuts?.resetAll) window.RawSeedLuts.resetAll();
   }
 
   // ---- Populate Full Outside Tiled Tool Tables (REFINE / FIX / STYLE) ----
@@ -962,7 +981,8 @@
         if (cat === "selective") renderPinsUI();
         if (cat === "perspective") syncPerspUI();
         if (cat === "frames") syncFramesUI();
-        if (window.RawSeedStyle?.onSelectCategory) window.RawSeedStyle.onSelectCategory(cat);
+        if (cat === "lut3d" && window.RawSeedLuts?.onSelect) window.RawSeedLuts.onSelect();
+        else if (window.RawSeedStyle?.onSelectCategory) window.RawSeedStyle.onSelectCategory(cat);
       },
     };
   }
