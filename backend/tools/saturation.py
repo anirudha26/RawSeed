@@ -23,4 +23,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="uniform color intensity (-100 = monochrome)",
     apply=apply,
+    subtitle='Scales all color intensity',
+    tip='Multiplies every color uniformly away from or toward neutral gray; use sparingly since -100 removes all color cleanly.',
+    region='colors',
+    sample_preset={'value': 18},
 )

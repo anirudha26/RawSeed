@@ -104,4 +104,8 @@ TOOL = ToolSpec(
     maskable=True,
     ai_enabled=False,
     apply=apply_hsl,
+    subtitle='Tunes eight color bands',
+    tip='Shifts Hue, Saturation, and Luminance independently for Red through Magenta; use it to tweak skies, foliage, or wardrobe colors precisely.',
+    region='colors',
+    sample_preset={'blue': {'h': -8, 's': 22, 'l': -10}},
 )

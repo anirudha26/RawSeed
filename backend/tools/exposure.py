@@ -24,4 +24,8 @@ TOOL = ToolSpec(
     active_eps=1e-3,
     ai_hint="EV stops, overall brightness",
     apply=apply,
+    subtitle='Sets overall photo brightness',
+    tip='Multiplies linear light in exact EV stops like camera shutter/ISO; use it first to set balanced global brightness.',
+    region='whole frame',
+    sample_preset={'value': 0.45},
 )

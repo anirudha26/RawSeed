@@ -76,4 +76,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Faded retro color tones',
+    tip='Combines lifted toe curves, 5 analog 3x3 color matrices, shadow tinting, and vignette; use it for nostalgic sun-faded print aesthetics.',
+    region='whole frame / colors',
+    sample_preset={'enabled': True, 'style': 1, 'strength': 55, 'vignette': 28, 'saturation': -16},
 )

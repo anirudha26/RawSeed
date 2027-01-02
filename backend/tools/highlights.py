@@ -27,4 +27,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="negative recovers bright sky/highlight detail",
     apply=apply,
+    subtitle='Recovers bright sky detail',
+    tip='Compresses upper luminance tones with HDR awareness; use negative values to restore clouds and bright reflections.',
+    region='highlights',
+    sample_preset={'value': -35},
 )

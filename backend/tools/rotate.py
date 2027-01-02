@@ -39,4 +39,8 @@ TOOL = ToolSpec(
     sanitize=sanitize_rotate,
     is_active=lambda v: (int(v) % 360) != 0,
     apply=apply,
+    subtitle='Turns frame in right angles',
+    tip='Performs exact lossless 90-degree rotations without resampling; use it to orient vertical or sideways camera frames cleanly.',
+    region='whole frame',
+    sample_preset={'value': 90},
 )

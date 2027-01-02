@@ -184,6 +184,10 @@ class ToolSpec:
     maskable: bool = True
     ai_enabled: bool = True
     ai_hint: str = ""
+    subtitle: str = ""
+    tip: str = ""
+    region: str = ""
+    sample_preset: dict[str, Any] | None = None
     active_eps: float = 0.01
     sanitize: Callable[[dict[str, Any]], Any] | None = None
     is_active: Callable[[Any], bool] | None = None
@@ -217,4 +221,8 @@ class ToolSpec:
             "is_scalar": self.is_scalar,
             "maskable": self.maskable,
             "ai_enabled": self.ai_enabled,
+            "subtitle": self.subtitle,
+            "tip": self.tip,
+            "region": self.region,
+            "sample_preset": self.sample_preset,
         }

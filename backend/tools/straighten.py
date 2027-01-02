@@ -59,4 +59,8 @@ TOOL = ToolSpec(
     ai_enabled=True,
     ai_hint="degrees; positive rotates clockwise, negative counter-clockwise",
     apply=apply,
+    subtitle='Levels tilted horizon lines',
+    tip='Rotates up to ±45° and auto-crops to the largest clean rectangle; use it to level slanted horizons and ocean lines.',
+    region='whole frame',
+    sample_preset={'value': 3.5},
 )

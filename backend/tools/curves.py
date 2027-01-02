@@ -149,4 +149,8 @@ TOOL = ToolSpec(
     maskable=True,
     ai_enabled=False,
     apply=apply_curves,
+    subtitle='Shapes precise tone response',
+    tip='Edits RGB, Red, Green, and Blue spline curves with zero-overshoot monotone interpolation; use it for exact contrast and color grading.',
+    region='whole frame',
+    sample_preset={'rgb': [[0, 0], [0.25, 0.2], [0.75, 0.82], [1, 1]]},
 )

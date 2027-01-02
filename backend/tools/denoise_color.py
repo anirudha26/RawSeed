@@ -25,4 +25,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, reduces purple/green chroma noise",
     apply=apply,
+    subtitle='Removes purple and green blotches',
+    tip='Filters chroma noise in YCrCb space without softening sharp edges; raise it on dim high-ISO night and indoor shots.',
+    region='colors',
+    sample_preset={'value': 45},
 )

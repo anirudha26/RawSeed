@@ -67,4 +67,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Expands local tonal detail',
+    tip='Uses two-scale local contrast with soft tanh halo suppression to lift shadows and tame highlights for crisp architectural or landscape pop.',
+    region='shadows / highlights',
+    sample_preset={'enabled': True, 'strength': 38, 'saturation': 16, 'brightness': 0},
 )

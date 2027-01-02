@@ -39,4 +39,8 @@ TOOL = ToolSpec(
     sanitize=sanitize_flip,
     is_active=lambda v: bool(v[0] or v[1]),
     apply=apply,
+    subtitle='Mirrors image across axes',
+    tip='Flips pixels losslessly horizontally or vertically; use it to correct mirrored reflections or re-balance subject direction.',
+    region='whole frame',
+    sample_preset={'h': True, 'v': False},
 )

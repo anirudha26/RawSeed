@@ -177,4 +177,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Gallery border with color swatches',
+    tip='Extracts 3, 5, or 6 dominant colors via deterministic OpenCV k-means and displays them along the bottom matte with optional hex codes and EXIF.',
+    region='edges / colors',
+    sample_preset={'enabled': True, 'style': 'white', 'width': 5, 'swatches': 5, 'show_hex': 1, 'caption': 0},
 )

@@ -39,4 +39,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="balanced local tone + subtle richness",
     apply=apply,
+    subtitle='Balances local light richness',
+    tip='Combines gentle local tone mapping with subtle chroma boost; use it to open dull flat scenes without harshness.',
+    region='whole frame / colors',
+    sample_preset={'value': 24},
 )

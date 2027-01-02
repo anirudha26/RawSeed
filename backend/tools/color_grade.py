@@ -95,4 +95,8 @@ TOOL = ToolSpec(
     maskable=True,
     ai_enabled=False,
     apply=apply_color_grade,
+    subtitle='Tints shadows, mids, highlights',
+    tip='Adds independent hue and strength casts to Shadows, Midtones, and Highlights; use it for classic cinema split-toning.',
+    region='colors / shadows / highlights',
+    sample_preset={'shadows': {'hue': 212, 'strength': 18}, 'highlights': {'hue': 38, 'strength': 16}},
 )

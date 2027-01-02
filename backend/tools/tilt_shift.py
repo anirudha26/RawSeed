@@ -125,4 +125,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Creates miniature toy-lens blur',
+    tip='Applies a rotated 3-level progressive Gaussian focus band plus optional saturation/contrast pop; best on aerial cityscapes and street views.',
+    region='edges / whole frame',
+    sample_preset={'enabled': True, 'blur': 48, 'position': 52, 'band': 24, 'feather': 42, 'angle': 0, 'miniature_pop': 32},
 )

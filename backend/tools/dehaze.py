@@ -129,4 +129,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="positive cuts fog/haze, negative adds soft mist",
     apply=apply,
+    subtitle='Cuts fog or adds mist',
+    tip='Uses Dark Channel Prior and guided filtering to strip atmospheric haze (positive) or add soft depth mist (negative).',
+    region='whole frame / edges',
+    sample_preset={'value': 28},
 )

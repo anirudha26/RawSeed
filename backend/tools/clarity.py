@@ -34,4 +34,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="midtone micro-contrast / punch",
     apply=apply,
+    subtitle='Adds midtone punchy depth',
+    tip='Applies resolution-independent local contrast around midtones; boost moderately for landscapes or lower slightly to soften portraits.',
+    region='edges / whole frame',
+    sample_preset={'value': 24},
 )

@@ -35,4 +35,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="gentle chroma boost protecting skin tones",
     apply=apply,
+    subtitle='Boosts muted colors gently',
+    tip='Increases saturation mostly in under-saturated colors while protecting skin tones; ideal for everyday natural color pop.',
+    region='colors',
+    sample_preset={'value': 22},
 )

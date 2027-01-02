@@ -63,4 +63,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="local micro-contrast in midtones",
     apply=apply,
+    subtitle='Punches up midtone detail',
+    tip='Adjusts local micro-contrast strictly across middle brightness values; use it to give foliage, clothing, and stone more bite.',
+    region='edges / whole frame',
+    sample_preset={'value': 22},
 )

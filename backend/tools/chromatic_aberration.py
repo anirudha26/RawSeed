@@ -72,4 +72,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Shifts radial lens color fringes',
+    tip='Remaps color channels outward from frame center across R/C, B/Y, or G/M axes; use subtly for lo-fi vintage glass imperfections.',
+    region='edges / colors',
+    sample_preset={'enabled': True, 'intensity': 34, 'mode': 0},
 )

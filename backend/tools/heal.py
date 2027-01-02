@@ -129,4 +129,8 @@ TOOL = ToolSpec(
     ai_enabled=False,
     is_active=lambda v: bool(v and isinstance(v, dict) and v.get("strokes")),
     apply=apply,
+    subtitle='Erases spots and wires',
+    tip='Paints masks removed with OpenCV Telea or Navier-Stokes inpainting; use it to clean sensor dust spots, blemishes, or stray cables.',
+    region='edges (local mask)',
+    sample_preset=None,
 )

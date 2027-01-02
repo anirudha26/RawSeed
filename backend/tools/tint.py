@@ -25,4 +25,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="positive = magenta, negative = green",
     apply=apply,
+    subtitle='Balances green and magenta',
+    tip='Compensates for green or magenta color casts; use it after Temperature to neutralize fluorescent light or skin tones.',
+    region='whole frame / colors',
+    sample_preset={'value': 10},
 )

@@ -108,4 +108,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Blends two photos together',
+    tip='Warps and composites a second uploaded photo using 7 mathematical blend modes; use it for layered creative silhouettes and textures.',
+    region='whole frame',
+    sample_preset=None,
 )

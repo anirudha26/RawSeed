@@ -105,4 +105,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Edits tapped color spots',
+    tip='Drops U-Point pins combining radial distance with CIE Lab color similarity; use it to brighten or recolor one matching object locally.',
+    region='colors (local pin)',
+    sample_preset=None,
 )

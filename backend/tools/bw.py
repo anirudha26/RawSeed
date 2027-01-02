@@ -29,4 +29,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, smooth conversion to black & white (100 = full monochrome)",
     apply=apply,
+    subtitle='Converts photo to monochrome',
+    tip='Desaturates using perceptual Rec. 709 luminance weights; blend partway for muted tones or push to 100 for classic monochrome.',
+    region='whole frame / colors',
+    sample_preset={'value': 100},
 )

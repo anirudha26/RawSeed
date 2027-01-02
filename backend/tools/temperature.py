@@ -26,4 +26,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="positive = warmer (amber), negative = cooler (blue)",
     apply=apply,
+    subtitle='Warms or cools light',
+    tip='Shifts white balance toward amber (positive) or blue (negative); use it to match sunlight, shade, or indoor bulbs.',
+    region='whole frame / colors',
+    sample_preset={'value': 18},
 )

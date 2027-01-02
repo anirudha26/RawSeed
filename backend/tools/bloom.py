@@ -62,4 +62,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Adds soft highlight halo',
+    tip='Isolates pixels above a brightness threshold, blurs them softly, and Screen-blends them back; ideal for sunlit windows and dreamy street lamps.',
+    region='highlights',
+    sample_preset={'enabled': True, 'amount': 40, 'radius': 38, 'threshold': 66},
 )

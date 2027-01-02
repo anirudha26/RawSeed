@@ -186,4 +186,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Softens background with orbs',
+    tip='Convolves out-of-focus regions with a round or 7-blade aperture kernel and highlight boost; tap a face to keep subjects sharp with creamy blur.',
+    region='edges / highlights',
+    sample_preset={'enabled': True, 'blur': 48, 'focus_size': 40, 'feather': 55, 'highlight_bokeh': 65, 'mode': 'portrait', 'aperture': 'round', 'x': 0.5, 'y': 0.42},
 )

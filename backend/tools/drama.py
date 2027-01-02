@@ -75,4 +75,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Adds gritty punchy contrast',
+    tip='Compresses global dynamic range while boosting multi-scale local detail and deep toe blacks; ideal for moody skies and urban grit.',
+    region='whole frame / edges',
+    sample_preset={'enabled': True, 'strength': 42, 'saturation': -22},
 )

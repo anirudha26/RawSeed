@@ -26,4 +26,8 @@ TOOL = ToolSpec(
     ai_hint="1-100, fine ISO 400 grain (low) to coarse 3200 film clumps (high)",
     is_active=lambda v: abs(float(v) - 25.0) >= 0.5,
     apply=apply,
+    subtitle='Adjusts film grain coarseness',
+    tip='Controls the spatial clump size of Grain from fine ISO 400 speckles to coarse ISO 3200 chunks; tweak alongside Grain amount.',
+    region='whole frame',
+    sample_preset={'value': 48},
 )

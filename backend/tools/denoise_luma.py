@@ -74,4 +74,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, reduces grainy brightness noise",
     apply=apply,
+    subtitle='Smooths grainy brightness noise',
+    tip='Applies Non-Local Means filtering only to the Y luminance channel to quiet high-ISO speckle while keeping color intact.',
+    region='whole frame',
+    sample_preset={'value': 35},
 )

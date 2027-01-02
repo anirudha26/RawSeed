@@ -59,4 +59,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Darkroom monochrome with filters',
+    tip='Converts to B&W through virtual color filters (Red, Orange, Yellow, Green) plus Contrast and Grain; use Red or Orange to darken blue skies.',
+    region='whole frame / colors',
+    sample_preset={'enabled': True, 'active': True, 'filter': 'orange', 'contrast': 24, 'grain': 18},
 )

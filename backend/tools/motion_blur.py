@@ -74,4 +74,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Adds directional speed streaks',
+    tip='Convolves the image along an angled antialiased linear kernel; use it to convey panning energy or dynamic movement in still shots.',
+    region='edges / whole frame',
+    sample_preset={'enabled': True, 'angle': 0, 'distance': 26},
 )

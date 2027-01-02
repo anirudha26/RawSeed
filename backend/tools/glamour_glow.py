@@ -65,4 +65,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Dreamy warm soft diffusion',
+    tip='Blends an Orton/Pro-Mist style highlight haze with adjustable warmth and saturation; ideal for flattering backlit portraits and weddings.',
+    region='highlights / whole frame',
+    sample_preset={'enabled': True, 'glow': 38, 'warmth': 20, 'saturation': 8},
 )

@@ -48,4 +48,8 @@ TOOL = ToolSpec(
     sanitize=sanitize_crop,
     is_active=is_active,
     apply=apply,
+    subtitle='Trims frame and ratio',
+    tip='Crops to a free or standard aspect ratio while preserving full sensor math; use it to tighten composition or remove distractions.',
+    region='whole frame',
+    sample_preset={'x': 0.08, 'y': 0.08, 'w': 0.84, 'h': 0.84},
 )

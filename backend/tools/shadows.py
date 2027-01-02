@@ -27,4 +27,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="positive lifts dark shadow detail",
     apply=apply,
+    subtitle='Lifts dark area detail',
+    tip='Brightens low luminance tones without blowing out the sky; use it to rescue subjects hidden in shade or backlight.',
+    region='shadows',
+    sample_preset={'value': 32},
 )

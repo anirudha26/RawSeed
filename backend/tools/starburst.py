@@ -115,4 +115,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Adds diffraction light rays',
+    tip='Detects compact point highlights and convolves them with a tapered 4/6/8-point aperture spike kernel; ideal for streetlamps and peeking sun.',
+    region='highlights / edges',
+    sample_preset={'enabled': True, 'intensity': 52, 'points': 6, 'length': 48, 'threshold': 80, 'angle': 15},
 )

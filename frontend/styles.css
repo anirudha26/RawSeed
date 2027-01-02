@@ -4211,3 +4211,149 @@ body,
   .snap-btn { font-size: 0.54rem; padding: 3px 6px; }
   .cursor-lab-readout { display: none; }
 }
+
+/* ==========================================================================
+   TOOL SUBTITLES (3-5 WORDS) & ACTIVE TOOL 1-SENTENCE TIP STRIP
+   ========================================================================== */
+.drawer-tile-sub {
+  display: block;
+  font-size: 0.56rem;
+  line-height: 1.2;
+  color: var(--text-muted);
+  opacity: 0.85;
+  text-align: center;
+  margin-top: 1px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.qs-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  text-align: left;
+}
+
+.qs-sub {
+  font-size: 0.62rem;
+  line-height: 1.2;
+  color: var(--text-muted);
+  opacity: 0.82;
+}
+
+.active-tool-tip {
+  padding: 6px 14px;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border);
+}
+
+.active-tool-tip[hidden] {
+  display: none !important;
+}
+
+/* ==========================================================================
+   TOOL GUIDE (?) MODAL & "PREVIEW SAMPLE" TOGGLE BAR
+   ========================================================================== */
+.active-tool-tip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.active-tool-tip-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.active-tool-tip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.preview-sample-btn.active {
+  background: rgba(224, 79, 51, 0.2) !important;
+  border-color: #E04F33 !important;
+  color: #F2F2F0 !important;
+}
+
+.guide-sheet {
+  width: min(820px, 96vw) !important;
+  max-height: 88dvh !important;
+}
+
+.guide-list {
+  overflow-y: auto;
+  max-height: 62dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+.guide-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+
+.guide-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.guide-card-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.guide-region {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.56rem;
+  padding: 2px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.guide-card-sub {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 0.64rem;
+  color: var(--accent);
+}
+
+.guide-card-tip {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.38;
+  color: var(--text-muted);
+}
+
+.guide-open-tool-btn {
+  margin-top: auto;
+  align-self: flex-start;
+  font-size: 0.66rem;
+  padding: 4px 8px;
+}

@@ -1388,3 +1388,38 @@ html[data-theme="manga"] .group-eye-btn.is-bypassed {
   background: #111111 !important;
   color: #F7F6F2 !important;
 }
+
+html[data-theme="manga"] .drawer-tile-sub,
+html[data-theme="manga"] .qs-sub {
+  color: inherit !important;
+  opacity: 0.72 !important;
+}
+
+html[data-theme="manga"] .active-tool-tip {
+  background: #EFECE5 !important;
+  color: #111111 !important;
+  border-bottom: 2px solid #111111 !important;
+  font-family: "JetBrains Mono", ui-monospace, monospace !important;
+  font-size: 0.66rem !important;
+}
+
+html[data-theme="manga"] .guide-card {
+  background: #F7F6F2 !important;
+  border: 2px solid #111111 !important;
+  box-shadow: 3px 3px 0px #111111 !important;
+}
+
+html[data-theme="manga"] .guide-region {
+  border: 1.5px solid #111111 !important;
+  color: #111111 !important;
+}
+
+html[data-theme="manga"] .guide-card-sub {
+  color: #111111 !important;
+  text-decoration: underline;
+}
+
+html[data-theme="manga"] .preview-sample-btn.active {
+  background: #111111 !important;
+  color: #F7F6F2 !important;
+}

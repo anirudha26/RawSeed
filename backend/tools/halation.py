@@ -68,4 +68,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Red glow on bright lights',
+    tip='Gates bright high-contrast Sobel edges and diffuses a warm red-orange film halo; use it on neon signs, taillights, and night portraits.',
+    region='highlights / edges',
+    sample_preset={'enabled': True, 'amount': 48, 'radius': 32, 'warmth': 76},
 )

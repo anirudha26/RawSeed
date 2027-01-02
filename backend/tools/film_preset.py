@@ -139,4 +139,8 @@ TOOL = ToolSpec(
     active_eps=0.5,
     ai_hint="0=None, 1=Warm Portrait, 2=Crisp Daylight, 3=Faded Vintage, 4=Moody Cinema, 5=Classic B&W",
     apply=apply,
+    subtitle='Applies classic film stocks',
+    tip='Selects one of 5 analog tone-curve and color-matrix profiles; use it as a fast starting look for Warm Portrait, Cinema, or B&W.',
+    region='whole frame / colors',
+    sample_preset={'value': 1},
 )

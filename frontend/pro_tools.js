@@ -184,6 +184,36 @@
     return `<svg class="tool-svg" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
   }
 
+  function getToolMeta(item) {
+    const toolsMap = B?.getTools ? B.getTools() : {};
+    const key = (item && (item.tool || item.cat)) || "";
+    const meta = toolsMap[key] || toolsMap[item?.cat] || null;
+    return {
+      subtitle: meta?.subtitle || "",
+      tip: meta?.tip || "",
+    };
+  }
+
+  function updateActiveToolTip(cat, tool) {
+    const el = document.getElementById("active-tool-tip");
+    const txtEl = document.getElementById("active-tool-tip-text");
+    if (!el) return;
+    const toolsMap = B?.getTools ? B.getTools() : {};
+    const key = tool || cat || "";
+    const entry = toolsMap[key] || toolsMap[cat] || null;
+    const tip = entry?.tip || "";
+    if (!tip) {
+      el.hidden = true;
+      if (txtEl) txtEl.textContent = "";
+      window.RawSeedToolGuide?.syncActive?.(cat, tool, null);
+      return;
+    }
+    if (txtEl) txtEl.textContent = tip;
+    else el.textContent = tip;
+    el.hidden = false;
+    window.RawSeedToolGuide?.syncActive?.(cat, tool, entry);
+  }
+
   function renderDrawerGrid() {
     const q = (searchInput.value || "").trim().toLowerCase();
     drawerGrid.innerHTML = "";
@@ -198,7 +228,9 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = `drawer-tile${isTileActive(item) ? " active-edit" : ""}`;
-        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>`;
+        const meta = getToolMeta(item);
+        const subHtml = meta.subtitle ? `<span class="drawer-tile-sub">${meta.subtitle}</span>` : "";
+        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>${subHtml}`;
         btn.addEventListener("click", () => {
           drawerBackdrop.hidden = true;
           B.selectCategory(item.cat, item.tool);
@@ -303,7 +335,10 @@
     qsClear.hidden = raw.length === 0;
     const catalog = getQuickSearchCatalog();
     const matches = q
-      ? catalog.filter((it) => `${it.label} ${it.kw} ${it.group}`.toLowerCase().includes(q))
+      ? catalog.filter((it) => {
+          const meta = getToolMeta(it);
+          return `${it.label} ${it.kw} ${it.group} ${meta.subtitle} ${meta.tip}`.toLowerCase().includes(q);
+        })
       : catalog.slice(0, 8);
 
     qsResults.innerHTML = "";
@@ -321,7 +356,9 @@
       btn.type = "button";
       btn.role = "option";
       btn.className = `qs-item${idx === 0 ? " first" : ""}${isTileActive(item) ? " active-edit" : ""}`;
-      btn.innerHTML = `<span class="qs-left">${getToolSvg(item)}<span class="qs-label">${item.label}</span></span><span class="qs-group">${item.group}</span>`;
+      const meta = getToolMeta(item);
+      const subHtml = meta.subtitle ? `<span class="qs-sub">${meta.subtitle}</span>` : "";
+      btn.innerHTML = `<span class="qs-left">${getToolSvg(item)}<span class="qs-text"><span class="qs-label">${item.label}</span>${subHtml}</span></span><span class="qs-group">${item.group}</span>`;
       btn.addEventListener("mousedown", (e) => {
         // mousedown fires before input blur so selection always registers cleanly.
         e.preventDefault();
@@ -900,7 +937,9 @@
         btn.className = `drawer-tile dock-item${isTileActive(item) ? " active-edit" : ""}`;
         btn.dataset.cat = item.cat;
         if (item.tool) btn.dataset.tool = item.tool;
-        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>`;
+        const meta = getToolMeta(item);
+        const subHtml = meta.subtitle ? `<span class="drawer-tile-sub">${meta.subtitle}</span>` : "";
+        btn.innerHTML = `${getToolSvg(item)}<span class="drawer-tile-label">${item.label}</span>${subHtml}`;
         btn.addEventListener("click", () => B.selectCategory(item.cat, item.tool));
         grid.appendChild(btn);
       });
@@ -956,6 +995,7 @@
       btn.classList.toggle("selected", match);
       if (match && !activeBtn) activeBtn = btn;
     });
+    updateActiveToolTip(cat, tool);
     if (activeBtn && !outsideCollapsed && typeof activeBtn.scrollIntoView === "function") {
       activeBtn.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
     }
@@ -974,7 +1014,13 @@
       onStageTap,
       updateDockDots,
       syncDock: syncDockActive,
+      refreshToolMeta: () => {
+        renderOutsideDock();
+        if (!drawerBackdrop.hidden) renderDrawerGrid();
+        updateActiveToolTip(B?.getActiveCategory?.());
+      },
       onSelectCategory: (cat) => {
+        updateActiveToolTip(cat);
         if (cat === "curves") renderCurveUI();
         if (cat === "hsl") syncHslUI();
         if (cat === "grade") syncGradeUI();

@@ -39,4 +39,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, crisp edge sharpening with noise coring",
     apply=apply,
+    subtitle='Crisps up fine edges',
+    tip='Runs a luminance unsharp mask with noise coring to tighten optical edge definition; apply lightly as a final detail step.',
+    region='edges',
+    sample_preset={'value': 30},
 )

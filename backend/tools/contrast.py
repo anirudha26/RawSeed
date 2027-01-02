@@ -32,4 +32,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="S-curve midtone contrast",
     apply=apply,
+    subtitle='Boosts midtone light separation',
+    tip='Applies a monotonic perceptual S-curve around midtones; raise it for punchy depth or lower it for flatter gentle light.',
+    region='whole frame',
+    sample_preset={'value': 18},
 )

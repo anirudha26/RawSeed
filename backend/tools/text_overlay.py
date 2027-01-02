@@ -153,4 +153,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Adds crisp draggable titles',
+    tip='Renders vector typography in Sans, Serif, Mono, or Display with drag positioning, opacity, color, and blend modes matched at full export resolution.',
+    region='whole frame',
+    sample_preset={'text': 'RAWSEED', 'x': 0.5, 'y': 0.5, 'scale': 10, 'opacity': 85, 'color': '#ffffff', 'font': 'sans', 'blend_mode': 'normal', 'rotation': 0, 'enabled': True},
 )

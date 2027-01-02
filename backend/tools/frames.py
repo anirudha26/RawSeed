@@ -94,4 +94,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Wraps photo in gallery border',
+    tip='Adds crisp White or Black matte borders with adjustable width and an optional bottom EXIF camera caption at full resolution.',
+    region='edges / whole frame',
+    sample_preset={'enabled': True, 'style': 'white', 'width': 5, 'caption': True},
 )

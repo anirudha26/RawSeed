@@ -29,4 +29,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, lifts blacks for a soft matte film look",
     apply=apply,
+    subtitle='Lifts blacks for matte look',
+    tip='Raises the black floor smoothly into soft charcoal; use it for vintage, muted, or editorial matte film tones.',
+    region='shadows',
+    sample_preset={'value': 22},
 )

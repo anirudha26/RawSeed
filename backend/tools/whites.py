@@ -26,4 +26,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="shifts white point / brightest tones",
     apply=apply,
+    subtitle='Sets brightest white point',
+    tip='Anchors the top end of the tonal range; raise it slightly for crisp sparkle or pull it down to prevent clipped whites.',
+    region='highlights',
+    sample_preset={'value': 16},
 )

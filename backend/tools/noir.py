@@ -73,4 +73,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='High-contrast moody cinema B&W',
+    tip='Pairs 4 darkroom silver-to-selenium monochrome recipes with deep toe crush, contrast curve, wash, and vignette for dramatic low-key scenes.',
+    region='shadows / whole frame',
+    sample_preset={'enabled': True, 'active': True, 'style': 1, 'brightness': 0, 'wash': 12, 'vignette': 52},
 )

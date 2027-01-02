@@ -143,4 +143,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Cinema streaks on bright lights',
+    tip='Stretches compact bright highlights along a horizontal or angled exponential diffraction streak in Blue, Amber, or Silver White for cinematic night scenes.',
+    region='highlights',
+    sample_preset={'enabled': True, 'intensity': 54, 'stretch': 68, 'threshold': 74, 'angle': 0, 'tint': 'blue'},
 )

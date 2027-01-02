@@ -30,4 +30,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="negative = darker edges, positive = brighter edges",
     apply=apply,
+    subtitle='Darkens or brightens corners',
+    tip='Adds smooth post-crop radial corner falloff; use negative values to pull viewer attention inward toward your main subject.',
+    region='whole frame / edges',
+    sample_preset={'value': -32},
 )

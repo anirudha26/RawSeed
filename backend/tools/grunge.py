@@ -99,4 +99,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Overlays film scratches and dust',
+    tip='Composites deterministic procedural dust, paper grain, and vertical film scratch textures with brightness and contrast controls.',
+    region='whole frame',
+    sample_preset={'enabled': True, 'style': 2, 'brightness': 0, 'contrast': 14, 'texture_strength': 36},
 )

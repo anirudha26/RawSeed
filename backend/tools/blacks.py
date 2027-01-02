@@ -26,4 +26,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="negative deepens blacks, positive fades them",
     apply=apply,
+    subtitle='Anchors deepest black point',
+    tip='Controls the lowest shadow floor; lower it for rich depth and contrast or raise it to open crushed dark regions.',
+    region='shadows',
+    sample_preset={'value': -14},
 )

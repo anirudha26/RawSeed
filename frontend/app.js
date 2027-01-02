@@ -78,6 +78,10 @@
         isScalar: Boolean(t.is_scalar),
         maskable: Boolean(t.maskable),
         aiEnabled: Boolean(t.ai_enabled),
+        subtitle: String(t.subtitle || ""),
+        tip: String(t.tip || ""),
+        region: String(t.region || ""),
+        samplePreset: t.sample_preset || null,
         fmt: makeFormatter(t),
       };
     });
@@ -86,6 +90,7 @@
     SCALAR_TOOLS = scalar;
     TOOLS = toolsMap;
     registryReady = true;
+    if (window.RawSeedPro?.refreshToolMeta) window.RawSeedPro.refreshToolMeta();
 
     // Sync straighten slider bounds directly from registry.
     if (TOOLS.straighten) {
@@ -1246,14 +1251,27 @@
     }
   }
 
+  let tempPreviewOverride = null;
+
   async function executeRender() {
     if (!imageMeta) return;
     const includeCrop = activeCategory !== "crop";
-    const edits = getSerializedEdits({ includeCrop });
+    let edits = getSerializedEdits({ includeCrop });
     const maskLayers = includeCrop ? getSerializedMaskLayers() : [];
     const healLayers = includeCrop ? getSerializedHealLayers() : [];
     const deLayers = includeCrop ? getSerializedDoubleLayers() : [];
-    const extraLayers = extraBuilder();
+    let extraLayers = extraBuilder();
+
+    // Non-destructive temporary "Preview Sample" override (never modifies editStack / View Edits).
+    if (tempPreviewOverride) {
+      if (Array.isArray(tempPreviewOverride.edits) && tempPreviewOverride.edits.length > 0) {
+        const merged = edits.filter((s) => !tempPreviewOverride.edits.some((o) => o.type === s.type));
+        edits = merged.concat(tempPreviewOverride.edits);
+      }
+      if (tempPreviewOverride.extra && typeof tempPreviewOverride.extra === "object") {
+        extraLayers = { ...extraLayers, ...tempPreviewOverride.extra };
+      }
+    }
 
     if (edits.length === 0 && maskLayers.length === 0 && healLayers.length === 0 && deLayers.length === 0 && Object.keys(extraLayers).length === 0) {
       if (renderAbort) renderAbort.abort();
@@ -3377,7 +3395,47 @@
     closeEditsDrawer: () => { editsBackdrop.hidden = true; },
     getImageStage: () => imageStage,
     getActiveCategory: () => activeCategory,
+    getActiveTool: () => activeTool,
     getTools: () => TOOLS,
+    setTempPreview: (override) => {
+      tempPreviewOverride = override || null;
+      executeRender();
+    },
+    commitSampleEdit: (key, preset) => {
+      const tool = TOOLS[key];
+      if (!preset || !imageMeta) return;
+      tempPreviewOverride = null;
+      if (tool?.isScalar && preset.value !== undefined) {
+        upsertManualStep(key, Number(preset.value));
+      } else if (key === "curves" && preset.rgb) {
+        proState.curves.enabled = true;
+        proState.curves.rgb = JSON.parse(JSON.stringify(preset.rgb));
+      } else if (key === "hsl") {
+        proState.hsl.enabled = true;
+        Object.entries(preset).forEach(([ch, val]) => {
+          if (proState.hsl[ch]) proState.hsl[ch] = { ...proState.hsl[ch], ...val };
+        });
+      } else if (key === "color_grade") {
+        proState.color_grade.enabled = true;
+        Object.entries(preset).forEach(([z, val]) => {
+          if (proState.color_grade[z]) proState.color_grade[z] = { ...proState.color_grade[z], ...val };
+        });
+      } else if (key === "perspective") {
+        proState.perspective = { ...proState.perspective, enabled: true, ...preset };
+      } else if (key === "frames") {
+        proState.frames = { ...proState.frames, enabled: true, ...preset };
+      } else if (window.RawSeedStyle?.getSnapshot && window.RawSeedStyle?.applySnapshot) {
+        const snap = window.RawSeedStyle.getSnapshot();
+        if (key === "text_overlay") {
+          snap.textItems = [{ id: `txt-${Date.now()}`, ...preset }];
+        } else if (snap.state && snap.state[key]) {
+          snap.state[key] = { ...snap.state[key], ...preset, enabled: true };
+        }
+        window.RawSeedStyle.applySnapshot(snap);
+      }
+      updateIndicators();
+      scheduleRender(true);
+    },
   };
 
   // Expose capture/apply bridge for Custom Saved Presets (Step 5).

@@ -259,4 +259,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Applies saved grades & LUTs',
+    tip='Runs vectorized trilinear 3D interpolation on imported .CUBE LUTs plus Signature Templates and saved presets for repeatable color grades.',
+    region='whole frame / colors',
+    sample_preset=None,
 )

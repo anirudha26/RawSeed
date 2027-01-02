@@ -266,4 +266,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Stamps saved PNG watermark',
+    tip='Composites transparent PNG watermarks using floating-point alpha blending with corner snapping and Original/White/Black/Gold ink recolor.',
+    region='whole frame (corner)',
+    sample_preset=None,
 )

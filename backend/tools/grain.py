@@ -79,4 +79,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="0-100, organic luminance & subtle color film grain amount",
     apply=apply,
+    subtitle='Adds organic film grain',
+    tip='Generates luminance grain with subtle correlated dye-cloud chroma in NumPy; use it to add analog warmth or unify digital noise.',
+    region='whole frame',
+    sample_preset={'value': 28},
 )

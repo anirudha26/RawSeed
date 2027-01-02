@@ -85,4 +85,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply,
+    subtitle='Retro cast and light leaks',
+    tip='Applies vintage S-curves, diagonal tinted color matrices, and procedural gradient light leaks; use it for spontaneous analog camera character.',
+    region='whole frame / highlights',
+    sample_preset={'enabled': True, 'style': 1, 'leak_strength': 45, 'leak_angle': 32, 'contrast': 14, 'saturation': -8},
 )

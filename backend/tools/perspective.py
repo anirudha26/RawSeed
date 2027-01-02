@@ -106,4 +106,8 @@ TOOL = ToolSpec(
     maskable=False,
     ai_enabled=False,
     apply=apply_perspective,
+    subtitle='Fixes leaning building walls',
+    tip='Applies OpenCV homography warping for vertical and horizontal keystone tilt; use it to straighten converging architecture lines.',
+    region='whole frame / edges',
+    sample_preset={'vertical': -16, 'horizontal': 0, 'rotate': 0},
 )

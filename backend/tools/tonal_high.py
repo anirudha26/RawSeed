@@ -23,4 +23,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="local micro-contrast in bright/highlight tones",
     apply=apply,
+    subtitle='Shapes bright area micro-contrast',
+    tip='Adjusts local edge contrast inside highlights; raise it to etch cloud texture or lower it to keep bright skin smooth.',
+    region='highlights / edges',
+    sample_preset={'value': 20},
 )

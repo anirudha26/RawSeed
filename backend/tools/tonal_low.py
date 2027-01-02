@@ -23,4 +23,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="local micro-contrast in dark/shadow tones",
     apply=apply,
+    subtitle='Shapes shadow micro-contrast',
+    tip='Adjusts local edge contrast selectively inside dark tones; use it to add or soften grit in deep shadow textures.',
+    region='shadows / edges',
+    sample_preset={'value': 25},
 )

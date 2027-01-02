@@ -35,4 +35,8 @@ TOOL = ToolSpec(
     step=1.0,
     ai_hint="fine texture detail (negative softens skin/texture)",
     apply=apply,
+    subtitle='Brings out surface textures',
+    tip='Amplifies fine high-frequency texture details across surfaces; use positive values for rock or fabric and negative values to smooth skin.',
+    region='edges',
+    sample_preset={'value': 28},
 )
